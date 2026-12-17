@@ -1,0 +1,59 @@
+# Updating and backups
+
+Run these in the folder with `compose.yaml` (add `sudo` if Docker needs it).
+
+## Update
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+This updates Panelhouse, Suwayomi and FlareSolverr to their newest images. Your library, people and devices stay;
+devices don't need to be added again. To stay on one Panelhouse release, set `PANELHOUSE_VERSION` in `.env`
+(for example `0.1.0`). Releases are listed on the
+[releases page](https://github.com/RogerSquare/panelhouse-server/releases).
+
+Docker keeps the old images around. `docker image prune` removes the ones no container uses any more (on a
+computer that runs other things too, check what it lists first).
+
+## Back up
+
+What to keep:
+
+| | |
+|---|---|
+| `.env` | The login and your settings |
+| `data/hub` | People, devices and the console's settings |
+| `data/suwayomi` | The library, extensions, Suwayomi's settings, and its own backups |
+| `data/downloads` | Downloaded chapters: large, and can be downloaded again |
+
+Stop the stack while copying, so the databases are copied in one piece:
+
+```sh
+docker compose stop
+tar -czf panelhouse-backup.tar.gz .env data/hub data/suwayomi
+docker compose start
+```
+
+Suwayomi also makes backups of the library by itself: the **Backups** tool on the console opens them.
+
+## Restore or move to another computer
+
+1. On the new computer, put `compose.yaml`, `.env` and the `data` folder in a folder of their own (unpack the
+   backup there, and copy `compose.yaml` from the old one or from this repository).
+2. Make the data writable for the containers: `sudo chown -R 1000:1000 data`.
+3. `docker compose up -d`.
+
+Devices keep their keys, since they're in `data/hub`. If the new computer has a different address, change it on
+each device: **Settings**, your server, **Server** and **Discovery Feed**.
+
+## Stop or uninstall
+
+```sh
+docker compose down          # stop everything; the data stays in ./data
+docker compose up -d         # start again
+```
+
+To remove Panelhouse for good, run `docker compose down`, then delete the folder (with `sudo` if the data is owned
+by user 1000). On each device, remove the server in the app: **Settings**, your server, **Remove Source**.

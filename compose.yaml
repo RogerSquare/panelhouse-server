@@ -1,0 +1,72 @@
+# Panelhouse server: Suwayomi (the library and downloads), FlareSolverr (sources behind Cloudflare checks) and
+# Panelhouse (the console, people and devices, Home's rows, and the hub that stands in front of Suwayomi on its port).
+# First run: sh setup.sh   (writes .env with a login, makes the data folders, starts everything)
+# Settings live in .env; see .env.example.
+name: panelhouse
+
+services:
+  panelhouse:
+    image: ghcr.io/rogersquare/panelhouse-server:${PANELHOUSE_VERSION:-latest}
+    restart: unless-stopped
+    depends_on: [suwayomi]
+    ports:
+      - ${SERVER_PORT:-4567}:4567 # the server address: the console (/panelhouse/), the app, Suwayomi's web page
+      - ${FEED_PORT:-4580}:4580   # the feed: Home's rows and adding devices
+    environment:
+      AUTH_USERNAME: ${AUTH_USERNAME:?run setup.sh first}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?run setup.sh first}
+      SUWAYOMI_URL: http://suwayomi:4567
+      HUB_UPSTREAM: http://suwayomi:4567
+      SERVER_NAME: ${SERVER_NAME:-Panelhouse}
+      PUBLIC_SERVER_URL: ${PUBLIC_SERVER_URL:-}
+      PUBLIC_FEED_URL: ${PUBLIC_FEED_URL:-}
+      AWAY_SERVER_URL: ${AWAY_SERVER_URL:-}
+      AWAY_FEED_URL: ${AWAY_FEED_URL:-}
+      PUBLIC_SERVER_PORT: ${SERVER_PORT:-4567}
+      PUBLIC_FEED_PORT: ${FEED_PORT:-4580}
+      TZ: ${TZ:-UTC}
+      # Duplicates (the same series from two sources) are only reported, at :4580/duplicates.html.
+      # "false" keeps the best copy and removes the others, with their downloads.
+      DEDUPE_DRY_RUN: ${DEDUPE_DRY_RUN:-true}
+    volumes:
+      - ./data/feed:/data
+      - ./data/hub:/hub # people, devices and the console's settings
+
+  suwayomi:
+    image: ghcr.io/suwayomi/suwayomi-server:stable
+    restart: unless-stopped
+    # No published port: everything reaches it through Panelhouse, which checks who's asking.
+    environment:
+      TZ: ${TZ:-UTC}
+      AUTH_MODE: basic_auth
+      AUTH_USERNAME: ${AUTH_USERNAME:?run setup.sh first}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?run setup.sh first}
+      DOWNLOAD_AS_CBZ: "true"
+      FLARESOLVERR_ENABLED: "true"
+      FLARESOLVERR_URL: http://flaresolverr:8191
+      FLARESOLVERR_TIMEOUT: "120" # Cloudflare checks can take a minute or more
+      # No extension repository comes preset: add one you trust in the console's setup, or in the app
+    volumes: # the downloads mount must come first
+      - ${DOWNLOADS_DIR:-./data/downloads}:/home/suwayomi/.local/share/Tachidesk/downloads
+      - ./data/suwayomi:/home/suwayomi/.local/share/Tachidesk
+
+  flaresolverr: # only Suwayomi talks to it; no port is opened
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      TZ: ${TZ:-UTC}
+
+  # Optional: downloads the whole back catalog of every series in the library, not just new chapters.
+  # Uses a lot of disk. Turn on with:  docker compose --profile backfill up -d
+  backfill:
+    profiles: [backfill]
+    image: ghcr.io/rogersquare/panelhouse-server:${PANELHOUSE_VERSION:-latest}
+    restart: unless-stopped
+    depends_on: [suwayomi]
+    environment:
+      AUTH_USERNAME: ${AUTH_USERNAME}
+      AUTH_PASSWORD: ${AUTH_PASSWORD}
+      SUWAYOMI_URL: http://suwayomi:4567
+      INTERVAL_SECONDS: "600"
+    command: ["python", "-u", "backfill.py"]

@@ -1,0 +1,65 @@
+# Development
+
+## Layout
+
+| | |
+|---|---|
+| `compose.yaml`, `setup.sh`, `.env.example` | What an install downloads |
+| `compose.dev.yaml` | Builds the image from `src/` instead of pulling it |
+| `src/hub.py` | Stands in front of Suwayomi on its port: people, devices, keys, the console's login and sessions, and what each kind of device may send |
+| `src/console.py` | The console at `/panelhouse/` |
+| `src/walkthrough.py` | The first-time setup's steps |
+| `src/connect.py` | The feed's routes for adding devices: codes, claims, invites, addresses |
+| `src/feed.py` | Home's rows (`feed.json`), built from the installed sources every few hours; starts everything |
+| `src/dedupe.py` | Finds series added from two sources (`DEDUPE_DRY_RUN=false` removes the extra copy) |
+| `src/backfill.py` | The optional back-catalog downloader |
+| `src/reset_login.py` | Clears a forgotten console password |
+| `tests/` | Checks for the console, the hub and the setup, against a pretend Suwayomi |
+| `tools/demo.py` | The console with made-up people, no Suwayomi needed |
+| `tools/screenshots.py` | Takes the console screenshots in `docs/images` from the demo |
+
+The code is plain Python 3.12 with two packages in the image (Pillow, segno). No framework.
+
+## Tests
+
+```sh
+python tests/test_console.py
+python tests/test_setup.py
+```
+
+They need nothing installed: they run the real hub, console and setup against a pretend Suwayomi on local ports.
+GitHub runs them on every push and pull request.
+
+## The demo console
+
+```sh
+pip install segno
+python tools/demo.py            # a server that's set up, with made-up people
+python tools/demo.py --fresh    # a new server: the setup opens after signing in
+```
+
+Open `http://localhost:4567/panelhouse/` and sign in as `demo` / `demo-password`.
+
+## Screenshots
+
+```sh
+pip install playwright segno
+python tools/screenshots.py     # uses Google Chrome; --browser chromium after `playwright install chromium`
+```
+
+This retakes every console picture in `docs/images` from the demo, in light and dark where the docs use both. The
+app's pictures (`app-*.png`) come from the Panelhouse app's UI tests.
+
+## Run your changes
+
+```sh
+cp .env.example .env            # then set AUTH_USERNAME and AUTH_PASSWORD
+mkdir -p data/suwayomi data/downloads data/feed data/hub
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+```
+
+## Releases
+
+Every push to `main` publishes `ghcr.io/rogersquare/panelhouse-server:main`. A tag such as `v1.2.0` publishes
+`1.2.0`, `1.2` and `latest`, for 64-bit Intel/AMD and ARM. Installs follow `latest` unless they set
+`PANELHOUSE_VERSION`.

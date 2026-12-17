@@ -1,0 +1,9 @@
+# Build the Panelhouse image from ./src instead of pulling it:
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+services:
+  panelhouse:
+    build: ./src
+    image: panelhouse-server:dev
+  backfill:
+    build: ./src
+    image: panelhouse-server:dev

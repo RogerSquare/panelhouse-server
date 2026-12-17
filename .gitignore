@@ -1,0 +1,7 @@
+# Your install: the login and everything the stack keeps
+.env
+data/
+
+__pycache__/
+*.pyc
+.venv/
