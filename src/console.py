@@ -4,7 +4,7 @@ Sign in once on a form with the server's login. The session is a cookie that the
 address, so Suwayomi's own web page (at /) opens without signing in again, and a browser that opens Suwayomi's
 page without a session is sent here first.
 
-  GET  /panelhouse/login, POST /panelhouse/login     sign in (wrong logins are limited per address)
+  GET  /panelhouse/login, POST /panelhouse/login     sign in (wrong logins are limited per address: hub.py)
   GET  /panelhouse/logout                            sign out
   GET  /panelhouse/                                  overview: Suwayomi's state, shortcuts into it, people and devices
   GET  /panelhouse/connect                           a QR code that adds a device of yours (?guest=1: a guest)
@@ -30,13 +30,11 @@ import urllib.request
 import segno
 
 import connect
-from hub import CONSOLE, HUB_UPSTREAM, OWNER, SESSION_COOKIE, SESSION_DAYS, same_origin, signed_in
+from hub import (CONSOLE, HUB_UPSTREAM, LOCKED, LOGIN_WINDOW, OWNER, SESSION_COOKIE, SESSION_DAYS, address_of,
+                 same_origin, signed_in)
 
 # People not seen for this long show under Inactive (to clear out in bulk)
 IDLE_DAYS = 30
-# Wrong sign-ins allowed per address in FAILURE_WINDOW seconds before the form refuses for a while
-MAX_FAILURES = int(os.environ.get("CONSOLE_MAX_FAILURES", "10"))
-FAILURE_WINDOW = 600
 
 STATE_QUERY = """{
   aboutServer { version buildType }
@@ -796,7 +794,6 @@ class Console:
         self.dedupe_dry_run = dedupe_dry_run
         self.clock = clock
         self.state = state
-        self.failures = {}  # address -> [t, ...]
         self.lock = threading.Lock()
         self.saved = (0, None)  # (when counted, chapters saved)
         self.counting = False
@@ -845,7 +842,10 @@ class Console:
             return h.redirect(CONSOLE + "/login", {"Set-Cookie": self._cookie(h, "", 0)})
         if sub == "/ping":
             return h.respond(200, "application/json", json.dumps({"panelhouse": self.hub.setting("instance")}).encode())
-        role, _, _ = signed_in(self.hub, h.headers)
+        role, _, _ = signed_in(self.hub, h.headers, address_of(h))
+        if role == "locked":
+            return h.respond(429, "application/json", json.dumps({"error": LOCKED}).encode(),
+                             {"Retry-After": str(LOGIN_WINDOW)})
         if role != "admin":
             if h.command in ("GET", "HEAD") and (sub in ("/", "/connect", "/duplicates") or sub.startswith("/setup")):
                 return h.redirect(f"{CONSOLE}/login?next=" + urllib.parse.quote(h.path, safe=""))
@@ -884,26 +884,15 @@ class Console:
         username = form.get("username", "")
         if not same_origin(h.headers):
             return h.respond(403, "text/plain; charset=utf-8", b"That form is from another site.")
-        address = h.headers.get("CF-Connecting-IP") or h.client_address[0]
-        now = self.clock()
-        with self.lock:
-            recent = [t for t in self.failures.get(address, []) if t > now - FAILURE_WINDOW]
-            # Also a cap for everyone together: forwarded addresses can be made up
-            everyone = [t for t in self.failures.get("*", []) if t > now - FAILURE_WINDOW]
-            self.failures[address], self.failures["*"] = recent, everyone
-            locked = len(recent) >= MAX_FAILURES or len(everyone) >= MAX_FAILURES * 10
-        if locked:
-            page = login_page(next_path, "Too many tries. Wait a few minutes.", username)
-            return h.respond(429, "text/html; charset=utf-8", page.encode())
         login = base64.b64encode(f"{username}:{form.get('password', '')}".encode()).decode()
-        if not self.hub.is_admin("Basic " + login):
-            with self.lock:
-                recent.append(now)
-                everyone.append(now)
+        # The hub's limit: wrong passwords here and in Basic headers anywhere count together
+        result = self.hub.check_basic("Basic " + login, address_of(h))
+        if result == "locked":
+            page = login_page(next_path, "Too many tries. Wait a few minutes.", username)
+            return h.respond(429, "text/html; charset=utf-8", page.encode(), {"Retry-After": str(LOGIN_WINDOW)})
+        if result != "admin":
             page = login_page(next_path, "Wrong username or password.", username)
             return h.respond(401, "text/html; charset=utf-8", page.encode())
-        with self.lock:
-            self.failures.pop(address, None)
         return h.redirect(next_path, {"Set-Cookie": self.session_cookie(h)})
 
     def action(self, h, body):

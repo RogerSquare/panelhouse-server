@@ -91,7 +91,8 @@ addresses they should use at home.
 ## Before it's on the internet
 
 With Cloudflare Tunnel or a proxy, anyone can find the address. The server address refuses anything without a
-device key or the console's login. The feed address is open, like a public page: it serves Home's rows (the
+device key or the console's login, and wrong passwords are limited per address. The feed address is open, like a
+public page: it serves Home's rows (the
 sources' popular titles and their covers, not your library) and the step where a device trades its one-use code for
 a key, which limits wrong guesses per address. Nothing else in its folder is served. Also:
 

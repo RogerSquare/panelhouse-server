@@ -32,7 +32,12 @@ The login is `AUTH_USERNAME` and `AUTH_PASSWORD` in `.env`. Devices keep working
 
 ## "Too many tries" on the sign-in
 
-Ten wrong passwords from one address lock that address out for a few minutes. Wait, then sign in again.
+Ten wrong passwords from one address lock that address out for up to ten minutes. Wait, then sign in again.
+
+The count covers every place that takes the server's login: the console's sign-in, and apps or scripts that send it
+directly (Paperback, for example, which then shows "Too many wrong logins"). If an old app keeps sending a password
+you've since changed, it locks its own address: update the password there. The Panelhouse app isn't affected: its
+devices use keys, not the password.
 
 ## The console says Not answering
 

@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.parse
 
-from hub import CONSOLE, OWNER
+from hub import CONSOLE, LOCKED, LOGIN_WINDOW, OWNER, address_of
 
 CODE_MINUTES = float(os.environ.get("CONNECT_CODE_MINUTES", "10"))
 INVITE_HOURS = float(os.environ.get("CONNECT_INVITE_HOURS", "168"))
@@ -195,7 +195,7 @@ class ConnectRoutes:
             where = "/" if path.startswith("/admin") else ("/connect?guest=1" if "guest=1" in query else "/connect")
             return self._redirect(console_address(self.headers) + CONSOLE + where)
         hub = self.pairing.hub
-        role, device = hub.who(self.headers.get("Authorization"))
+        role, device = hub.who(self.headers.get("Authorization"), address_of(self))
         params = urllib.parse.parse_qs(query)
         if role in ("admin", "full", "guest"):
             if path == "/connect/addresses":
@@ -221,13 +221,13 @@ class ConnectRoutes:
         except ValueError:
             body = {}
         if path == "/connect/claim":
-            address = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+            address = address_of(self)
             status, answer = self.pairing.claim(str(body.get("code", "")), address, str(body.get("device") or "Device"))
             self._json(status, answer)
             return True
-        role, device = hub.who(self.headers.get("Authorization"))
-        if role == "revoked":
-            self._json(403, {"error": "Your access to this server was removed."}, {"X-Panelhouse-Access": "revoked"})
+        role, device = hub.who(self.headers.get("Authorization"), address_of(self))
+        if role in ("revoked", "locked"):
+            self._ask_for_login(role)
             return True
         if path == "/connect/leave":
             if role not in ("full", "guest"):
@@ -266,6 +266,8 @@ class ConnectRoutes:
     def _ask_for_login(self, role):
         if role == "revoked":
             self._json(403, {"error": "Your access to this server was removed."}, {"X-Panelhouse-Access": "revoked"})
+        elif role == "locked":
+            self._json(429, {"error": LOCKED}, {"Retry-After": str(LOGIN_WINDOW)})
         else:
             self._send(401, "text/plain; charset=utf-8", b"Sign in with this server's login.",
                        {"WWW-Authenticate": f'Basic realm="{settings.name}", charset="UTF-8"'})

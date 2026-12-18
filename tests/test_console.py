@@ -187,6 +187,33 @@ left = [p["name"] for p in H.people() if p["name"].startswith("Bulk ")]
 check("bulk remove: 149 gone, the owner stays", s == 303 and left == ["Bulk 149"] and any(p["id"] == 1 for p in H.people()), (s, left[:3]))
 s, h, b = call(HUBP, "POST", "/panelhouse/action", f"csrf={csrf}&do=remove:{ids[149]}", {**FORM, **SESSION, **ORIGIN})
 check("a row's Remove (shared form)", not any(p["name"] == "Bulk 149" for p in H.people()), s)
+# wrong admin logins: one limit per address, shared by the hub, the console's form and the feed
+JSONH = {"Content-Type": "application/json"}
+WRONG = {"Authorization": "Basic " + base64.b64encode(b"tester:guess").decode()}
+AT = lambda ip: {"CF-Connecting-IP": ip}
+codes = [call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **WRONG, **AT("203.0.113.7")})[0] for _ in range(10)]
+check("ten wrong Basic logins are each refused", codes == [401] * 10, codes)
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **WRONG, **AT("203.0.113.7")})
+check("then that address is locked out", s == 429 and h.get("retry-after") == "600" and "Too many" in b, (s, h))
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **ADMIN, **AT("203.0.113.7")})
+check("even the right login, from there", s == 429, s)
+s, h, b = call(HUBP, "POST", "/panelhouse/login", "username=tester&password=s3cret", {**FORM, **ORIGIN, **AT("203.0.113.7")})
+check("and the console's form, from there (one count)", s == 429 and "Too many tries" in b and "set-cookie" not in h, s)
+s, h, b = call(FEEDP, "GET", "/connect/addresses", headers={**ADMIN, **AT("203.0.113.7")})
+check("and the feed's routes, from there", s == 429 and h.get("retry-after") == "600", s)
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **ADMIN, **AT("203.0.113.8")})
+check("another address signs in", s == 200, s)
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **GUEST, **AT("203.0.113.7")})
+check("a device's key works from a locked address (keys aren't guessed)", s == 200, s)
+s, h, b = call(HUBP, "GET", "/panelhouse/", headers={**BROWSER, **SESSION, **AT("203.0.113.7")})
+check("so does a console session", s == 200, s)
+for _ in range(10):
+    call(FEEDP, "POST", "/connect/invite", json.dumps({"guest": True}), {**JSONH, **WRONG, **AT("203.0.113.9")})
+s, h, b = call(FEEDP, "POST", "/connect/invite", json.dumps({"guest": True}), {**JSONH, **ADMIN, **AT("203.0.113.9")})
+check("wrong logins on the feed count too", s == 429, (s, b))
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {**JSONH, **ADMIN, **AT("203.0.113.9")})
+check("and lock the hub for that address", s == 429, s)
+
 s, h, b = call(FEEDP, "POST", "/connect/leave", "{}", {"Content-Type": "application/json", **ADMIN})
 check("the admin login can't leave", s == 400, s)
 s, h, b = call(FEEDP, "POST", "/connect/leave", "{}", {"Content-Type": "application/json", **GUEST})
@@ -212,15 +239,35 @@ for i in range(10):
 s, h, b = call(HUBP, "POST", "/panelhouse/login", "username=tester&password=s3cret", {**FORM, **ORIGIN})
 check("ten wrong tries lock the form for a while", s == 429 and "set-cookie" not in h, s)
 s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {"Content-Type": "application/json", **ADMIN})
-check("the admin login itself (Paperback) is unaffected", s == 200, s)
+check("the locked address loses even a login it had right before", s == 429, s)
+s, h, b = call(HUBP, "POST", "/api/graphql", "{}", {"Content-Type": "application/json", **ADMIN, "CF-Connecting-IP": "192.0.2.10"})
+check("Paperback elsewhere is unaffected", s == 200, s)
 
 # keep-alive: a refused console request with a body, then a normal one on the same connection
 c = http.client.HTTPConnection("127.0.0.1", HUBP, timeout=10)
-c.request("POST", "/panelhouse/action", body=b"csrf=x&action=remove&person=1", headers={**FORM})
+c.request("POST", "/panelhouse/action", body=b"csrf=x&action=remove&person=1", headers={**FORM, "CF-Connecting-IP": "192.0.2.11"})
 r = c.getresponse(); r.read()
-c.request("POST", "/api/graphql", body=b"{}", headers={"Content-Type": "application/json", **ADMIN})
+c.request("POST", "/api/graphql", body=b"{}", headers={"Content-Type": "application/json", **ADMIN, "CF-Connecting-IP": "192.0.2.11"})
 r2 = c.getresponse(); r2.read(); c.close()
 check("keep-alive survives a refusal", r.status == 401 and r2.status == 200, (r.status, r2.status))
+
+# everyone together over the limit (made-up addresses), on a clock of our own
+T = [1000.0]
+HL = hub.Hub(os.path.join(tempfile.mkdtemp(), "l.db"), "tester", "s3cret", clock=lambda: T[0])
+RIGHT, BAD = ADMIN["Authorization"], WRONG["Authorization"]
+check("limit: a right login from home", HL.check_basic(RIGHT, "10.0.0.5") == "admin")
+results = [HL.check_basic(BAD, f"198.51.100.{i % 50}") for i in range(100)]
+check("limit: 100 wrong ones spread over 50 addresses", results == ["wrong"] * 100, set(results))
+check("limit: then a new address is refused, even with the right login", HL.check_basic(RIGHT, "10.0.0.6") == "locked")
+check("limit: wrong ones aren't even checked", HL.check_basic(BAD, "10.0.0.8") == "locked")
+check("limit: a login already checked from home keeps working", HL.check_basic(RIGHT, "10.0.0.5") == "admin")
+T[0] += 601
+check("limit: after ten minutes, new addresses sign in again", HL.check_basic(RIGHT, "10.0.0.6") == "admin")
+for _ in range(10):
+    HL.check_basic(BAD, "10.0.0.6")
+check("limit: an address's own wrong ones end its remembered login", HL.check_basic(RIGHT, "10.0.0.6") == "locked")
+check("limit: no address, no limit (scripts, tests)", HL.check_basic(RIGHT) == "admin" and HL.check_basic(BAD) == "wrong")
+check("limit: not Basic, not counted", HL.check_basic("Bearer x", "10.0.0.9") is None and HL.check_basic(None) is None)
 
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 sys.exit(1 if fails else 0)

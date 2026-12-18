@@ -48,11 +48,22 @@ SESSION_COOKIE = "panelhouse_session"
 SESSION_DAYS = 30
 LOGIN_ROUNDS = 200_000  # PBKDF2-SHA256 for a changed admin password
 LOGIN_CACHE = 600  # seconds a checked Basic header is trusted without hashing again (Paperback sends one per request)
+# Wrong admin logins (the console's form, or a Basic header on either port) allowed per address in LOGIN_WINDOW
+# seconds; then new tries from there are refused, unchecked, until old ones age out. Everyone together gets ten times
+# as many (a forwarded address can be made up). A login that was right before keeps working (Paperback).
+LOGIN_MAX_FAILURES = int(os.environ.get("LOGIN_MAX_FAILURES") or os.environ.get("CONSOLE_MAX_FAILURES") or "10")
+LOGIN_WINDOW = 600
+LOCKED = "Too many wrong logins. Try again in a few minutes."
 CONSOLE = "/panelhouse"
 
 
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def address_of(handler):
+    """Who's asking: Cloudflare's client address when it's in front, else the connection's."""
+    return handler.headers.get("CF-Connecting-IP") or handler.client_address[0]
 
 
 class Hub:
@@ -70,6 +81,7 @@ class Hub:
         self.clock = clock
         self.seen = {}
         self.checked = {}  # sha256 of a Basic header that matched -> until when
+        self.failures = {}  # address (and "*" for everyone) -> times of wrong admin logins
         with self.lock:
             self.db.executescript("""
                 PRAGMA journal_mode = WAL;
@@ -134,26 +146,70 @@ class Hub:
         with self.lock:
             self.checked.clear()
 
-    def is_admin(self, header):
-        """A Basic Authorization header with the admin login."""
+    def check_basic(self, header, address=None):
+        """A Basic Authorization header: "admin" (the admin login), "wrong", "locked" (too many wrong logins lately:
+        not checked), or None without one. Without an address there's no limit (tests, scripts).
+
+        An address with too many wrong logins is refused everything, even a login it got right before: otherwise
+        a remembered right login would answer while wrong ones are refused, and guessing could go on. When everyone
+        together is over the limit (made-up addresses), a login already checked from the same address still works,
+        so spreading guesses around can't lock the owner's Paperback out."""
         if not header or not header.startswith("Basic "):
-            return False
-        key = hashlib.sha256(header.encode()).hexdigest()
+            return None
+        key = hashlib.sha256(f"{header}\n{address}".encode()).hexdigest()
         now = self.clock()
+        if address is not None:
+            with self.lock:
+                if len(self._recent(address, now)) >= LOGIN_MAX_FAILURES:
+                    return "locked"
         with self.lock:
             if self.checked.get(key, 0) > now:
-                return True
+                return "admin"
+        if address is not None and self.login_locked(address):
+            return "locked"
         try:
             user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+            right = self.check_login(user, password)
         except (ValueError, UnicodeDecodeError):
-            return False
-        if not self.check_login(user, password):
-            return False
+            right = False
+        if not right:
+            if address is not None:
+                self.login_failed(address)
+            return "wrong"
         with self.lock:
             if len(self.checked) > 1000:
                 self.checked.clear()
             self.checked[key] = now + LOGIN_CACHE
-        return True
+            if address is not None:
+                self.failures.pop(address, None)
+        return "admin"
+
+    def is_admin(self, header, address=None):
+        return self.check_basic(header, address) == "admin"
+
+    def _recent(self, key, now):
+        """With the lock held: key's wrong logins inside the window; a key without any is dropped."""
+        times = [t for t in self.failures.get(key, ()) if t > now - LOGIN_WINDOW]
+        if times:
+            self.failures[key] = times
+        else:
+            self.failures.pop(key, None)
+        return times
+
+    def login_locked(self, address):
+        now = self.clock()
+        with self.lock:
+            return len(self._recent(address, now)) >= LOGIN_MAX_FAILURES or \
+                len(self._recent("*", now)) >= LOGIN_MAX_FAILURES * 10
+
+    def login_failed(self, address):
+        now = self.clock()
+        with self.lock:
+            for key in (address, "*"):
+                self.failures.setdefault(key, []).append(now)
+            if len(self.failures) > 10_000:  # many made-up addresses: keep only those inside the window
+                for key in list(self.failures):
+                    self._recent(key, now)
 
     # -- the console's browser sessions
 
@@ -178,10 +234,14 @@ class Hub:
         """The token the console's forms carry."""
         return hmac.new(self.session_key, b"console-forms", hashlib.sha256).hexdigest()
 
-    def who(self, header):
-        """("admin", None) | ("full" or "guest", device id) | ("revoked", None) | (None, None)."""
-        if self.is_admin(header):
+    def who(self, header, address=None):
+        """("admin", None) | ("full" or "guest", device id) | ("revoked", None) | ("locked", None) | (None, None).
+        "locked": a Basic login from an address with too many wrong ones lately (see check_basic)."""
+        basic = self.check_basic(header, address)
+        if basic == "admin":
             return "admin", None
+        if basic == "locked":
+            return "locked", None
         if not header or not header.startswith("Bearer "):
             return None, None
         with self.lock:
@@ -410,10 +470,10 @@ def same_origin(headers):
     return urllib.parse.urlsplit(origin).netloc.lower() == host.lower()
 
 
-def signed_in(hub, headers):
+def signed_in(hub, headers, address=None):
     """(role, device, by_session): the Authorization header first, then the console's session cookie."""
-    role, device = hub.who(headers.get("Authorization"))
-    if role is None and hub.session_ok(cookie(headers, SESSION_COOKIE)):
+    role, device = hub.who(headers.get("Authorization"), address)
+    if role in (None, "locked") and hub.session_ok(cookie(headers, SESSION_COOKIE)):
         return "admin", None, True
     return role, device, False
 
@@ -490,9 +550,11 @@ class HubProxy(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if self.console and (path == CONSOLE or path.startswith(CONSOLE + "/")):
             return self.console.handle(self, body)
-        role, _, by_session = signed_in(self.hub, self.headers)
+        role, _, by_session = signed_in(self.hub, self.headers, address_of(self))
         if role == "revoked":
             return self.refuse(403, REVOKED, {"X-Panelhouse-Access": "revoked"})
+        if role == "locked":
+            return self.refuse(429, LOCKED, {"Retry-After": str(LOGIN_WINDOW)})
         if role is None:
             if self.console and self.command in ("GET", "HEAD") and not upgrade \
                     and "text/html" in self.headers.get("Accept", ""):
@@ -523,7 +585,7 @@ class HubProxy(BaseHTTPRequestHandler):
             headers["Authorization"] = "Basic " + base64.b64encode(
                 f"{self.hub.admin_user}:{self.hub.admin_password}".encode()).decode()
             headers["Host"] = upstream.netloc
-            headers["X-Forwarded-For"] = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+            headers["X-Forwarded-For"] = address_of(self)
             if body or self.command in ("POST", "PUT", "PATCH"):
                 headers["Content-Length"] = str(len(body))
             connection.request(self.command, self.path, body=body or None, headers=headers)
