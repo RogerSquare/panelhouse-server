@@ -26,3 +26,5 @@ jobs:
         run: python tests/test_hub_db.py
       - name: setup.sh parses
         run: sh -n setup.sh
+      - name: setup.sh installs and updates
+        run: python tests/test_setup_sh.py

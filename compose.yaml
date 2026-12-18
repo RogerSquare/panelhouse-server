@@ -1,7 +1,8 @@
 # Panelhouse server: Suwayomi (the library and downloads), FlareSolverr (sources behind Cloudflare checks) and
 # Panelhouse (the console, people and devices, Home's rows, and the hub that stands in front of Suwayomi on its port).
 # First run: sh setup.sh   (writes .env with a login, makes the data folders, starts everything)
-# Settings live in .env; see .env.example.
+# Settings live in .env; see .env.example. Update: sh setup.sh update. Changes of your own: compose.override.yaml.
+# Suwayomi and FlareSolverr are pinned to the versions this release was tested with; each release moves them on.
 name: panelhouse
 
 services:
@@ -33,7 +34,7 @@ services:
       - ./data/hub:/hub # people, devices and the console's settings
 
   suwayomi:
-    image: ghcr.io/suwayomi/suwayomi-server:stable
+    image: ghcr.io/suwayomi/suwayomi-server:${SUWAYOMI_VERSION:-v2.4.2373}
     restart: unless-stopped
     # No published port: everything reaches it through Panelhouse, which checks who's asking.
     environment:
@@ -51,7 +52,7 @@ services:
       - ./data/suwayomi:/home/suwayomi/.local/share/Tachidesk
 
   flaresolverr: # only Suwayomi talks to it; no port is opened
-    image: ghcr.io/flaresolverr/flaresolverr:latest
+    image: ghcr.io/flaresolverr/flaresolverr:${FLARESOLVERR_VERSION:-v3.5.2}
     restart: unless-stopped
     environment:
       LOG_LEVEL: info

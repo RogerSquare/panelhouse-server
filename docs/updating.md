@@ -5,13 +5,22 @@ Run these in the folder with `compose.yaml` (add `sudo` if Docker needs it).
 ## Update
 
 ```sh
-docker compose pull
-docker compose up -d
+curl -fsSLO https://raw.githubusercontent.com/RogerSquare/panelhouse-server/main/setup.sh
+sh setup.sh update
 ```
 
-This updates Panelhouse, Suwayomi and FlareSolverr to their newest images. Your library, people and devices stay;
-devices don't need to be added again. To stay on one Panelhouse release, set `PANELHOUSE_VERSION` in `.env`
-(for example `0.1.0`). Releases are listed on the
+This gets the newest release's `compose.yaml`, downloads the new images and restarts. Your library, people and
+devices stay; devices don't need to be added again. Each release names the Suwayomi and FlareSolverr versions it
+was tested with, so they move forward with it.
+
+When `compose.yaml` changes, the old one is kept as `compose.yaml.bak`. Put changes of your own in a
+`compose.override.yaml` next to it instead: Docker reads both, and updates leave that file alone.
+
+- **Installed with git:** `git pull`, then `docker compose pull` and `docker compose up -d`.
+- **Portainer:** paste the newest release's `compose.yaml` into the stack, then update it with **Re-pull image**.
+
+To stay on one Panelhouse release, set `PANELHOUSE_VERSION` in `.env` (for example `0.1.0`);
+`SUWAYOMI_VERSION` and `FLARESOLVERR_VERSION` do the same for those two. Releases are listed on the
 [releases page](https://github.com/RogerSquare/panelhouse-server/releases).
 
 ## Go back to an earlier version

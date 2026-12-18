@@ -4,23 +4,62 @@
 # first device) is a walkthrough on the console, the first time you sign in there.
 # Run it again any time: an existing .env is kept.
 #   PANELHOUSE_USER, PANELHOUSE_NAME set the first login's username and the server's name (else: reader, Panelhouse).
+#
+#   sh setup.sh update    the newest release: its compose.yaml (the old one is kept as compose.yaml.bak), then
+#                         new images, then a restart. Changes of your own belong in compose.override.yaml.
 set -eu
 cd "$(dirname "$0")"
-REPO=${PANELHOUSE_REPO:-https://raw.githubusercontent.com/RogerSquare/panelhouse-server/main}
+# Where files come from, tried in order: the latest release, then the main branch (before the first release).
+# PANELHOUSE_REPO: other places instead (space-separated), e.g. a fork's raw files.
+SOURCES=${PANELHOUSE_REPO:-"https://github.com/RogerSquare/panelhouse-server/releases/latest/download https://raw.githubusercontent.com/RogerSquare/panelhouse-server/main"}
 
 if ! docker compose version >/dev/null 2>&1; then
   echo "Panelhouse needs Docker with the compose plugin (the 'docker compose' command)." >&2
   exit 1
 fi
 
-fetch() { # file: download it from the repo unless it's already here
-  [ -f "$1" ] && return 0
-  echo "Downloading $1"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL "$REPO/$1" -o "$1"
-  else wget -qO "$1" "$REPO/$1"; fi
+download() { # url file: all or nothing (a file in use, like this script, is replaced, not rewritten)
+  if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2.part" 2>/dev/null
+  else wget -qO "$2.part" "$1" 2>/dev/null; fi || { rm -f "$2.part"; return 1; }
+  mv -f "$2.part" "$2"
 }
-fetch compose.yaml
-fetch .env.example
+
+get() { # file: download it from the first source that has it
+  # A release's files can't start with a dot: .env.example is env.example there
+  case $1 in .*) released=${1#.} ;; *) released=$1 ;; esac
+  for source in $SOURCES; do
+    case $source in */releases/*) name=$released ;; *) name=$1 ;; esac
+    download "$source/$name" "$1" && return 0
+  done
+  echo "Couldn't download $1 (from: $SOURCES)." >&2
+  return 1
+}
+
+if [ "${1:-}" = update ]; then
+  if [ ! -f .env ]; then
+    echo "Nothing to update here (no .env): run  sh setup.sh  to install." >&2
+    exit 1
+  fi
+  [ -f compose.yaml ] && cp compose.yaml compose.yaml.bak
+  echo "Downloading the newest compose.yaml"
+  get compose.yaml
+  get .env.example
+  if [ -f compose.yaml.bak ] && cmp -s compose.yaml compose.yaml.bak; then rm -f compose.yaml.bak
+  elif [ -f compose.yaml.bak ]; then echo "compose.yaml changed (the old one is compose.yaml.bak)."; fi
+  docker compose pull
+  docker compose up -d
+  get setup.sh || true
+  echo
+  echo "Panelhouse server is updated."
+  exit 0
+fi
+
+for file in compose.yaml .env.example; do
+  if [ ! -f "$file" ]; then
+    echo "Downloading $file"
+    get "$file"
+  fi
+done
 
 new_login=""
 if [ -f .env ]; then

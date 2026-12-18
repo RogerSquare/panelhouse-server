@@ -27,11 +27,21 @@ python tests/test_console.py
 python tests/test_setup.py
 python tests/test_feed.py
 python tests/test_hub_db.py
+python tests/test_setup_sh.py
 ```
 
 They need nothing installed: they run the real hub, console, setup and feed port against a pretend Suwayomi on
-local ports, and upgrade databases in the layouts of earlier releases.
+local ports, upgrade databases in the layouts of earlier releases, and run `setup.sh` (installs and updates)
+with a fake `docker` and a local stand-in for GitHub (this one needs `sh`).
 GitHub runs them on every push and pull request.
+
+## Releasing
+
+Push a tag `vX.Y.Z` on main. The Image workflow runs the tests, builds the images (`X.Y.Z`, `X.Y`, `latest`) and
+makes a GitHub release holding `compose.yaml`, `env.example` and `setup.sh`, which installs and updates download.
+
+`compose.yaml` pins Suwayomi and FlareSolverr. To move them on, change the versions there and check a fresh install
+and the first-time setup against them before the release.
 
 ## Changing hub.db
 
