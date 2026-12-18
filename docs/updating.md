@@ -14,6 +14,24 @@ devices don't need to be added again. To stay on one Panelhouse release, set `PA
 (for example `0.1.0`). Releases are listed on the
 [releases page](https://github.com/RogerSquare/panelhouse-server/releases).
 
+## Go back to an earlier version
+
+Set `PANELHOUSE_VERSION` in `.env` to the release you want, then `docker compose up -d`.
+
+When a release changes how people and devices are stored, it upgrades `data/hub/hub.db` on its first start and
+keeps the copy from before as `data/hub/hub.db.layout-N.bak`. An earlier release won't start on the upgraded
+database (`docker compose logs panelhouse` says why). To go back anyway, put that copy back; people and devices
+added since the upgrade are lost:
+
+```sh
+docker compose stop panelhouse
+cp data/hub/hub.db.layout-N.bak data/hub/hub.db     # N as in the copy's name
+rm -f data/hub/hub.db-wal data/hub/hub.db-shm
+docker compose up -d
+```
+
+## Old images
+
 Docker keeps the old images around. `docker image prune` removes the ones no container uses any more (on a
 computer that runs other things too, check what it lists first).
 

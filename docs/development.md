@@ -14,7 +14,7 @@
 | `src/dedupe.py` | Finds series added from two sources (`DEDUPE_DRY_RUN=false` removes the extra copy) |
 | `src/backfill.py` | The optional back-catalog downloader |
 | `src/reset_login.py` | Clears a forgotten console password |
-| `tests/` | Checks for the console, the hub and the setup, against a pretend Suwayomi |
+| `tests/` | Checks for the console, the hub, the feed port, the setup and database upgrades |
 | `tools/demo.py` | The console with made-up people, no Suwayomi needed |
 | `tools/screenshots.py` | Takes the console screenshots in `docs/images` from the demo |
 
@@ -26,11 +26,20 @@ The code is plain Python 3.12 with two packages in the image (Pillow, segno). No
 python tests/test_console.py
 python tests/test_setup.py
 python tests/test_feed.py
+python tests/test_hub_db.py
 ```
 
 They need nothing installed: they run the real hub, console, setup and feed port against a pretend Suwayomi on
-local ports.
+local ports, and upgrade databases in the layouts of earlier releases.
 GitHub runs them on every push and pull request.
+
+## Changing hub.db
+
+`hub.db` has a layout number (`PRAGMA user_version`). To add a table or a column, add a step to the end of
+`MIGRATIONS` in `src/hub.py`: a function that takes the database from the previous layout to the next. Never change a
+step that's in a release, since databases out there have already taken it. Each step runs whole or not at all, and a
+copy of the database is kept before upgrading. Add a check to `tests/test_hub_db.py` that a database in the previous
+layout keeps its people, devices and settings.
 
 ## The demo console
 

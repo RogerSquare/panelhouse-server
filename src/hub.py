@@ -61,6 +61,53 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# -- hub.db's layout
+
+def _layout_1(db):
+    """The first layout (v0.1.0). A database from before layouts were numbered has all or part of it."""
+    db.execute("""CREATE TABLE IF NOT EXISTS people (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, created REAL NOT NULL, removed REAL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS devices (
+        id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id), name TEXT NOT NULL,
+        token TEXT UNIQUE NOT NULL, created REAL NOT NULL, seen REAL, revoked REAL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS invites (
+        code TEXT PRIMARY KEY, person INTEGER, role TEXT NOT NULL, name TEXT,
+        created REAL NOT NULL, expires REAL NOT NULL, claimed REAL)""")
+    db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+
+# MIGRATIONS[n] takes hub.db from layout n to n + 1 (its PRAGMA user_version). To change the layout, add a step at
+# the end; never change a step that has been released, since databases out there have already taken it.
+MIGRATIONS = [_layout_1]
+SCHEMA = len(MIGRATIONS)
+
+
+def migrate(db, path):
+    """Brings the database up to SCHEMA, each step whole or not at all. A copy is kept before the first step
+    (hub.db.layout-N.bak, N = the layout it had). A database from a newer Panelhouse is refused, unchanged."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA:
+        raise RuntimeError(
+            f"{path} is from a newer Panelhouse (database layout {version}; this version knows up to {SCHEMA}). "
+            f"Run the newer version again, or put back the copy it made before upgrading "
+            f"({os.path.basename(path)}.layout-{SCHEMA}.bak) and lose what changed since.")
+    if version == SCHEMA:
+        return
+    if path != ":memory:" and db.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]:
+        copy = sqlite3.connect(f"{path}.layout-{version}.bak")
+        db.backup(copy)
+        copy.close()
+    for step in range(version, SCHEMA):
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            MIGRATIONS[step](db)
+            db.execute(f"PRAGMA user_version = {step + 1}")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+
 def address_of(handler):
     """Who's asking: Cloudflare's client address when it's in front, else the connection's."""
     return handler.headers.get("CF-Connecting-IP") or handler.client_address[0]
@@ -83,19 +130,8 @@ class Hub:
         self.checked = {}  # sha256 of a Basic header that matched -> until when
         self.failures = {}  # address (and "*" for everyone) -> times of wrong admin logins
         with self.lock:
-            self.db.executescript("""
-                PRAGMA journal_mode = WAL;
-                CREATE TABLE IF NOT EXISTS people (
-                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
-                    created REAL NOT NULL, removed REAL);
-                CREATE TABLE IF NOT EXISTS devices (
-                    id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id), name TEXT NOT NULL,
-                    token TEXT UNIQUE NOT NULL, created REAL NOT NULL, seen REAL, revoked REAL);
-                CREATE TABLE IF NOT EXISTS invites (
-                    code TEXT PRIMARY KEY, person INTEGER, role TEXT NOT NULL, name TEXT,
-                    created REAL NOT NULL, expires REAL NOT NULL, claimed REAL);
-                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            """)
+            self.db.execute("PRAGMA journal_mode = WAL")
+            migrate(self.db, path)
             self.db.execute("INSERT OR IGNORE INTO people (id, name, role, created) VALUES (?, 'You', 'full', ?)",
                             (OWNER, self.clock()))
             # Signs the console's sessions; kept, so a restart doesn't sign everyone out
