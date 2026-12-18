@@ -127,5 +127,35 @@ check("and a copy was made first", os.path.exists(path + f".layout-{hub.SCHEMA -
 hub.MIGRATIONS.pop()
 hub.SCHEMA = len(hub.MIGRATIONS)
 
+# a copy a day, the newest seven kept
+DAY = 86400
+T = [1_800_000_000.0]
+path = fresh_path()
+H = hub.Hub(path, "tester", "s3cret", clock=lambda: T[0])
+H.db.execute("INSERT INTO people (name, role, created) VALUES ('Maya', 'guest', 1)")
+copy = H.backup()
+c = sqlite3.connect(copy)
+check("backup: a whole copy, while the database is in use",
+      c.execute("SELECT name FROM people ORDER BY id").fetchall() == [("You",), ("Maya",)] and layout(copy)[0] == hub.SCHEMA)
+c.close()
+check("backup: named for the day, in backups/ beside hub.db",
+      os.path.dirname(copy) == os.path.join(os.path.dirname(path), "backups") and os.path.basename(copy).startswith("hub-"))
+if os.name == "posix":
+    check("backup: only the owner can read it", oct(os.stat(copy).st_mode & 0o777) == "0o600")
+    check("hub.db: only the owner can read it", oct(os.stat(path).st_mode & 0o777) == "0o600")
+H.db.execute("INSERT INTO people (name, role, created) VALUES ('Noah', 'guest', 2)")
+again = H.backup()
+c = sqlite3.connect(copy)
+check("backup: once a day (a restart doesn't overwrite it)", again == copy and
+      c.execute("SELECT count(*) FROM people").fetchone()[0] == 2)
+c.close()
+for _ in range(9):
+    T[0] += DAY
+    H.backup()
+kept = sorted(os.listdir(os.path.dirname(copy)))
+check("backup: the newest seven kept", len(kept) == 7 and os.path.basename(copy) not in kept, kept)
+check("backup: no half-made copies left", not any(f.endswith(".part") for f in kept))
+H.db.close()
+
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 sys.exit(1 if fails else 0)

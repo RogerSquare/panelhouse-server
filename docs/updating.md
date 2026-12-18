@@ -63,7 +63,20 @@ tar -czf panelhouse-backup.tar.gz .env data/hub data/suwayomi
 docker compose start
 ```
 
-Suwayomi also makes backups of the library by itself: the **Backups** tool on the console opens them.
+Both keep copies by themselves, on the same disk: Panelhouse copies `data/hub` once a day to `data/hub/backups`
+(the last 7 days; `BACKUP_DAYS` in `.env` changes that), and Suwayomi backs up the library (the **Backups** tool on
+the console opens them). They help after a mistake, not after a failed disk: copy the folder somewhere else too.
+
+### Undo a change to people and devices
+
+Put back the copy from a day before (people and devices added since then are lost):
+
+```sh
+docker compose stop panelhouse
+cp data/hub/backups/hub-2026-12-17.db data/hub/hub.db     # the day you want
+rm -f data/hub/hub.db-wal data/hub/hub.db-shm
+docker compose start panelhouse
+```
 
 ## Restore or move to another computer
 

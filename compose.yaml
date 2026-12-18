@@ -29,9 +29,16 @@ services:
       # Duplicates (the same series from two sources) are only reported, on the console's Duplicates page.
       # "false" keeps the best copy and removes the others, with their downloads.
       DEDUPE_DRY_RUN: ${DEDUPE_DRY_RUN:-true}
+      BACKUP_DAYS: ${BACKUP_DAYS:-7}
     volumes:
       - ./data/feed:/data
-      - ./data/hub:/hub # people, devices and the console's settings
+      - ./data/hub:/hub # people, devices and the console's settings (a copy a day in data/hub/backups)
+    healthcheck: # both its ports answer ("healthy" in docker compose ps)
+      test: ["CMD", "python", "-c", "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}', timeout=5) for p in ('4567/panelhouse/ping', '4580/connect/ping')]"]
+      interval: 1m
+      timeout: 20s
+      start_period: 30s
+      retries: 3
 
   suwayomi:
     image: ghcr.io/suwayomi/suwayomi-server:${SUWAYOMI_VERSION:-v2.4.2373}

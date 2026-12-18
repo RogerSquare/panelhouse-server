@@ -3,7 +3,7 @@
 Commands run in the folder with `compose.yaml` (add `sudo` if Docker needs it). The logs usually say what's wrong:
 
 ```sh
-docker compose ps                          # is everything running?
+docker compose ps                          # is everything running? (panelhouse: healthy)
 docker compose logs --tail 50 panelhouse   # the console, the hub and the feed
 docker compose logs --tail 50 suwayomi
 ```

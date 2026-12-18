@@ -519,6 +519,16 @@ def starting(error):
     return time.time() - STARTED < STARTUP_SECONDS and isinstance(error, (urllib.error.URLError, ConnectionError))
 
 
+def backup_loop(accounts):
+    """A copy of hub.db each day (see hub.BACKUP_DAYS), checked hourly so a restart never skips a day."""
+    while True:
+        try:
+            accounts.backup()
+        except Exception:
+            log("hub.db copy failed:\n" + traceback.format_exc())
+        time.sleep(3600)
+
+
 def dedupe_loop():
     deduper = Deduper(gql, anilist_ids, DATA_DIR, log, DEDUPE_DRY_RUN)
     while True:
@@ -612,6 +622,7 @@ if __name__ == "__main__":
     log(f"hub on :{hub.HUB_PORT} in front of {hub.HUB_UPSTREAM}; people in {hub.HUB_DB}; console at {hub.CONSOLE}/")
     threading.Thread(target=builder_loop, daemon=True).start()
     threading.Thread(target=dedupe_loop, daemon=True).start()
+    threading.Thread(target=backup_loop, args=(accounts,), daemon=True).start()
     log(f"serving {DATA_DIR} on :{PORT}; refresh every {REFRESH_HOURS}h; dedupe every {DEDUPE_MINUTES}m"
         f"{' (dry run)' if DEDUPE_DRY_RUN else ''}")
     ThreadingHTTPServer(("0.0.0.0", PORT), partial(FeedHandler, directory=DATA_DIR)).serve_forever()

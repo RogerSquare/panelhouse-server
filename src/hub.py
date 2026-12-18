@@ -37,6 +37,8 @@ HUB_PORT = int(os.environ.get("HUB_PORT", "4567"))
 HUB_UPSTREAM = os.environ.get("HUB_UPSTREAM", "http://suwayomi:4567").rstrip("/")
 # Outside the feed's served folder: the feed serves /data as static files
 HUB_DB = os.environ.get("HUB_DB", "/hub/hub.db")
+# A copy of hub.db a day (people, devices, the console's settings), kept this many days, in backups/ beside it
+BACKUP_DAYS = int(os.environ.get("BACKUP_DAYS", "7"))
 
 OWNER = 1  # the server owner's account: their own devices join it
 GUEST_MUTATIONS = {"fetchChapters", "fetchManga", "fetchChapterPages", "fetchSourceManga"}
@@ -59,6 +61,14 @@ CONSOLE = "/panelhouse"
 
 def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def private(path):
+    """Only the owner may read it (where the file system allows: not every NAS share does)."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 # -- hub.db's layout
@@ -95,6 +105,7 @@ def migrate(db, path):
         return
     if path != ":memory:" and db.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]:
         copy = sqlite3.connect(f"{path}.layout-{version}.bak")
+        private(f"{path}.layout-{version}.bak")
         db.backup(copy)
         copy.close()
     for step in range(version, SCHEMA):
@@ -119,7 +130,9 @@ class Hub:
     def __init__(self, path, admin_user, admin_password, clock=time.time):
         if os.path.dirname(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        private(path)  # it holds the console's password hash and the devices' keys (hashed)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()
         # Suwayomi's own login (the environment's): the hub's way in upstream, and the admin login until one is set
@@ -141,6 +154,29 @@ class Hub:
                 "SELECT value FROM settings WHERE key = 'session_key'").fetchone()[0])
             self.db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('instance', ?)", (secrets.token_hex(8),))
             self.settings = {r["key"]: r["value"] for r in self.db.execute("SELECT key, value FROM settings")}
+
+    # -- copies
+
+    def backup(self, keep=BACKUP_DAYS, folder=None):
+        """Today's copy of the database (backups/hub-YYYY-MM-DD.db, whole even while in use), unless there is one;
+        copies past the newest `keep` are removed. Returns the copy's path."""
+        if self.path == ":memory:":
+            return None
+        folder = folder or os.path.join(os.path.dirname(os.path.abspath(self.path)), "backups")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        copy = os.path.join(folder, time.strftime("hub-%Y-%m-%d.db", time.localtime(self.clock())))
+        if not os.path.exists(copy):
+            part = copy + ".part"
+            target = sqlite3.connect(part)
+            private(part)
+            with self.lock:
+                self.db.backup(target)
+            target.close()
+            os.replace(part, copy)
+        dated = sorted(f for f in os.listdir(folder) if re.fullmatch(r"hub-\d{4}-\d{2}-\d{2}\.db", f))
+        for old in dated[:-keep] if keep > 0 else []:
+            os.remove(os.path.join(folder, old))
+        return copy
 
     # -- settings (the console's, over the environment's)
 
