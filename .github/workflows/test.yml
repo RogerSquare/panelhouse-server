@@ -24,6 +24,8 @@ jobs:
         run: python tests/test_feed.py
       - name: Database upgrades
         run: python tests/test_hub_db.py
+      - name: What devices may send
+        run: python tests/test_rules.py
       - name: setup.sh parses
         run: sh -n setup.sh
       - name: setup.sh installs and updates

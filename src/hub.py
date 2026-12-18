@@ -398,52 +398,159 @@ class Hub:
 
 # -- what guests may send
 
-def top_level_mutations(document):
-    """The fields a GraphQL mutation document asks for at its top level; None when it isn't a mutation, or a set
-    with "?" in it when it can't be read with confidence."""
-    text = re.sub(r'"""(?:.|\n)*?"""|"(?:\\.|[^"\\])*"', '""', document or "")
-    text = re.sub(r"#[^\n]*", "", text)
-    head = text.lstrip()
-    if head.startswith("{") or head.startswith("query") or head.startswith("fragment"):
-        if re.search(r"\b(mutation|subscription)\b\s*[\w$(@{]", text):
-            return {"?"}
-        return None
-    if not head.startswith("mutation"):
-        return {"?"}  # subscriptions and anything unusual
-    if len(re.findall(r"\bmutation\b", text)) > 1 or "..." in text:
-        return {"?"}
-    fields, depth, paren, i = set(), 0, 0, 0
-    while i < len(text):
-        c = text[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-        elif c == "(":
-            paren += 1
-        elif c == ")":
-            paren -= 1
-        elif depth == 1 and paren == 0 and (c.isalpha() or c == "_"):
-            j = i
-            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+GRAPHQL_NUMBER = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+
+def graphql_tokens(document):
+    """The document's tokens, by the GraphQL spec's lexical rules: ("name", text), ("punct", text) and ("value", None)
+    for strings and numbers. White space, commas and comments are dropped. Strings, block strings and comments are
+    read in one pass from the left, as the server reads them, so a quote inside a comment or a # inside a string
+    can't hide anything. ValueError for anything the rules don't allow."""
+    s, i, n, out = document, 0, len(document), []
+    while i < n:
+        c = s[i]
+        if c in " \t\n\r,﻿":
+            i += 1
+        elif c == "#":  # to the end of the line (\n, \r or both)
+            while i < n and s[i] not in "\n\r":
+                i += 1
+        elif s.startswith('"""', i):
+            i += 3
+            while not s.startswith('"""', i):
+                if i >= n:
+                    raise ValueError("a block string doesn't end")
+                i += 4 if s.startswith('\\"""', i) else 1
+            i += 3
+            out.append(("value", None))
+        elif c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                if s[i] in "\n\r":
+                    raise ValueError("a string runs past its line")
+                i += 2 if s[i] == "\\" else 1
+            if i >= n:
+                raise ValueError("a string doesn't end")
+            i += 1
+            out.append(("value", None))
+        elif s.startswith("...", i):
+            out.append(("punct", "..."))
+            i += 3
+        elif c in "!$&()[]{}:=@|":
+            out.append(("punct", c))
+            i += 1
+        elif c == "_" or ("a" <= c.lower() <= "z"):
+            j = i + 1
+            while j < n and (s[j] == "_" or "a" <= s[j].lower() <= "z" or "0" <= s[j] <= "9"):
                 j += 1
-            name = text[i:j]
-            k = j
-            while k < len(text) and text[k] in " \t\r\n,":
-                k += 1
-            if k < len(text) and text[k] == ":":  # alias: the field follows
-                i = k + 1
-                continue
-            fields.add(name)
+            out.append(("name", s[i:j]))
             i = j
-            continue
-        i += 1
+        elif c == "-" or "0" <= c <= "9":
+            m = GRAPHQL_NUMBER.match(s, i)
+            if not m:
+                raise ValueError("not a number")
+            out.append(("value", None))
+            i = m.end()
+        else:
+            raise ValueError(f"unexpected {c!r}")
+    return out
+
+
+def top_level_mutations(document):
+    """The fields asked for at the top level of the document's mutations (all of them, whichever one the request
+    names); None when it has no mutation; a set holding "?" when it has a subscription, a fragment at a mutation's
+    top level, or anything that can't be read with confidence."""
+    try:
+        tokens = graphql_tokens(document or "")
+    except ValueError:
+        return {"?"}
+    closing = {"(": ")", "[": "]", "{": "}"}
+
+    def after(i):
+        """tokens[i] opens ( [ or {: the index past its match."""
+        stack = []
+        while i < len(tokens):
+            kind, text = tokens[i]
+            if kind == "punct" and text in closing:
+                stack.append(closing[text])
+            elif kind == "punct" and text in (")", "]", "}"):
+                if not stack or stack.pop() != text:
+                    raise ValueError("unbalanced")
+                if not stack:
+                    return i + 1
+            i += 1
+        raise ValueError("unbalanced")
+
+    def name_at(i):
+        if i >= len(tokens) or tokens[i][0] != "name":
+            raise ValueError("a name was expected")
+        return tokens[i][1]
+
+    def past_directives(i):
+        while i < len(tokens) and tokens[i] == ("punct", "@"):
+            name_at(i + 1)
+            i += 2
+            if i < len(tokens) and tokens[i] == ("punct", "("):
+                i = after(i)
+        return i
+
+    def top_fields(i, stop):
+        """The field names of the selection set between tokens[i] and tokens[stop] (its braces left out)."""
+        names = set()
+        while i < stop:
+            name = name_at(i)  # a fragment ("...") isn't a name: "?"
+            i += 1
+            if i < stop and tokens[i] == ("punct", ":"):  # an alias: the field follows
+                name = name_at(i + 1)
+                i += 2
+            names.add(name)
+            if i < stop and tokens[i] == ("punct", "("):
+                i = after(i)
+            i = past_directives(i)
+            if i < stop and tokens[i] == ("punct", "{"):
+                i = after(i)
+        return names
+
+    fields, mutation, i = set(), False, 0
+    try:
+        while i < len(tokens):
+            if tokens[i] == ("punct", "{"):  # a query without a name
+                i = after(i)
+                continue
+            keyword = name_at(i)
+            i += 1
+            if keyword == "fragment":  # fragment Name on Type @directives { ... }
+                name_at(i)
+                if name_at(i + 1) != "on":
+                    raise ValueError("fragment without on")
+                name_at(i + 2)
+                i = past_directives(i + 3)
+            elif keyword in ("query", "mutation", "subscription"):
+                if i < len(tokens) and tokens[i][0] == "name":
+                    i += 1
+                if i < len(tokens) and tokens[i] == ("punct", "("):
+                    i = after(i)
+                i = past_directives(i)
+                if keyword == "subscription":
+                    return {"?"}
+            else:
+                raise ValueError(f"not an operation: {keyword}")
+            if i >= len(tokens) or tokens[i] != ("punct", "{"):
+                raise ValueError("a selection set was expected")
+            end = after(i)
+            if keyword == "mutation":
+                mutation = True
+                fields |= top_fields(i + 1, end - 1)
+            i = end
+    except ValueError:
+        return {"?"}
+    if not mutation:
+        return None
     return fields or {"?"}
 
 
 # Suwayomi's REST API changes things with plain GETs too (installing an extension, starting downloads) and serves
-# backups, so devices get only the images the app shows.
-GUEST_GETS = re.compile(r"^/api/v1/(manga/\d+/(thumbnail|chapter/\d+/page/\d+)|extension/icon/[^/?]+|source/\d+/icon)(\?.*)?$")
+# backups, so devices get only the images the app shows. (An icon's name never starts with a dot: no "..".)
+GUEST_GETS = re.compile(r"^/api/v1/(manga/\d+/(thumbnail|chapter/\d+/page/\d+)|extension/icon/(?!\.)[\w.-]+|source/\d+/icon)(\?.*)?$")
 
 
 # Never for a device, guest or full access: Suwayomi's settings hold the admin login itself (and the database's,
@@ -458,27 +565,33 @@ DEVICE_DENIED = (
     "loginTrackerCredentials", "loginTrackerOAuth", "logoutTracker",
 )
 DENIED_PATTERN = re.compile(r"\b(" + "|".join(DEVICE_DENIED) + r")\b")
+REQUEST_KEYS = {"query", "variables", "operationName"}
 
 
 def device_may_send(role, method, path, body):
-    """(allowed, message). Devices: covers, pages and icons; GraphQL as a single JSON request that names nothing
+    """(allowed, message). Devices: covers, pages and icons; GraphQL as one JSON request in the app's shape
+    ({"query": text, "variables": {...}}: no batches, no saved queries, nothing in the address) that names nothing
     on the owner-only list; guests also only the refresh mutations."""
     if method in ("GET", "HEAD"):
         return bool(GUEST_GETS.match(path)), "Not available to devices."
-    if method != "POST" or path.split("?")[0] != "/api/graphql":
+    # Exactly the address: a server may also read a query from the address, where nothing here would look
+    if method != "POST" or path != "/api/graphql":
         return False, "Not available to devices."
     try:
         payload = json.loads(body or b"{}")
     except ValueError:
         return False, "Not available to devices."
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not set(payload) <= REQUEST_KEYS:
         return False, "Not available to devices."
-    named = " ".join([str(payload.get("query", "")), str(payload.get("operationName") or ""),
-                      json.dumps(payload.get("variables") or {}, ensure_ascii=False)])
+    query, variables, operation = payload.get("query"), payload.get("variables"), payload.get("operationName")
+    if not isinstance(query, str) or not query.strip() or not isinstance(variables, (dict, type(None))) \
+            or not isinstance(operation, (str, type(None))):
+        return False, "Not available to devices."
+    named = " ".join([query, operation or "", json.dumps(variables or {}, ensure_ascii=False)])
     if DENIED_PATTERN.search(named):
         return False, "Only the server's owner can see or change that."
     if role == "guest":
-        fields = top_level_mutations(str(payload.get("query", "")))
+        fields = top_level_mutations(query)
         if not (fields is None or fields <= GUEST_MUTATIONS):
             return False, "Guests can't change this server."
     return True, ""

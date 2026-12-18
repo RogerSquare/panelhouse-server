@@ -27,6 +27,7 @@ python tests/test_console.py
 python tests/test_setup.py
 python tests/test_feed.py
 python tests/test_hub_db.py
+python tests/test_rules.py
 python tests/test_setup_sh.py
 ```
 
