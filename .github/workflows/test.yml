@@ -30,3 +30,28 @@ jobs:
         run: sh -n setup.sh
       - name: setup.sh installs and updates
         run: python tests/test_setup_sh.py
+
+  # A real Suwayomi, at the version compose.yaml pins: the app's queries still fit it, and the hub's rules hold
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start Suwayomi (the pinned version)
+        run: |
+          version=$(sed -n 's/.*suwayomi-server:${SUWAYOMI_VERSION:-\(.*\)}$/\1/p' compose.yaml)
+          echo "Suwayomi $version"
+          echo "EXPECT_SUWAYOMI_VERSION=$version" >> "$GITHUB_ENV"
+          docker run -d --name suwayomi -p 127.0.0.1:4567:4567 -e AUTH_MODE=basic_auth \
+            -e AUTH_USERNAME=ci -e AUTH_PASSWORD=ci-only-password "ghcr.io/suwayomi/suwayomi-server:$version"
+      - name: The app's queries and the hub's rules against it
+        env:
+          SUWAYOMI_URL: http://127.0.0.1:4567
+          AUTH_USERNAME: ci
+          AUTH_PASSWORD: ci-only-password
+        run: python tests/test_live.py
+      - name: Suwayomi's log
+        if: failure()
+        run: docker logs suwayomi 2>&1 | tail -80

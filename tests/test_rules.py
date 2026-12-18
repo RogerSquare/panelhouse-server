@@ -6,6 +6,8 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 import hub
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 fails = []
 
 
@@ -20,94 +22,7 @@ def send(role, query, variables=None, **extra):
     return hub.device_may_send(role, "POST", "/api/graphql", json.dumps(body).encode())
 
 
-# The Panelhouse app's documents (Panelhouse/Services/Queries.swift), as it sends them
-APP_QUERIES = {
-    "About": "query About { aboutServer { name version } }",
-    "Library": """query Library($ids: [Int!]!) {
-  mangas(filter: { id: { in: $ids } }, orderBy: TITLE) {
-    nodes {
-      id title thumbnailUrl unreadCount downloadCount status inLibrary
-      latestUploadedChapter { uploadDate }
-      lastReadChapter { id name lastReadAt }
-      firstUnreadChapter { id name }
-      chapters { totalCount }
-    }
-  }
-}""",
-    "ServerLibrary": "query ServerLibrary { mangas(condition: { inLibrary: true }) { nodes { id } } }",
-    "Updates": """query Updates($ids: [Int!]!, $offset: Int!, $first: Int!) {
-  chapters(filter: { mangaId: { in: $ids } }, orderBy: UPLOAD_DATE, orderByType: DESC,
-           offset: $offset, first: $first) {
-    nodes {
-      id name chapterNumber uploadDate isRead mangaId
-      manga { id title thumbnailUrl }
-    }
-    pageInfo { hasNextPage }
-  }
-}""",
-    "Manga": """query Manga($id: Int!) {
-  manga(id: $id) {
-    id title author artist description genre status thumbnailUrl inLibrary initialized realUrl
-    source { id displayName lang }
-  }
-}""",
-    "SameTitle": """query SameTitle($pattern: String!) {
-  mangas(filter: { title: { likeInsensitive: $pattern } }, first: 100) {
-    nodes {
-      id title thumbnailUrl source { id displayName lang } chapters { totalCount }
-      highestNumberedChapter { chapterNumber }
-    }
-  }
-}""",
-    "Chapters": """query Chapters($id: Int!) {
-  chapters(condition: { mangaId: $id }, orderBy: SOURCE_ORDER, orderByType: DESC) {
-    nodes { id name chapterNumber uploadDate isRead lastPageRead pageCount scanlator sourceOrder }
-  }
-}""",
-    "Sources": "query Sources { sources { nodes { id name lang displayName supportsLatest } } }",
-    "Extensions": """query Extensions {
-  extensions {
-    nodes {
-      pkgName name lang versionName isInstalled hasUpdate isObsolete iconUrl
-      source { nodes { id name lang displayName supportsLatest } }
-    }
-  }
-}""",
-    "Repositories": "query Repositories { settings { extensionRepos } }",
-    "RouteProbe": "{ aboutServer { name } }",
-}
-GUEST_OK = {  # the refresh mutations: they fetch from the sources, they don't change the server
-    "FetchManga": "mutation FetchManga($id: Int!) { fetchManga(input: { id: $id }) { manga { id } } }",
-    "FetchChapters": "mutation FetchChapters($id: Int!) { fetchChapters(input: { mangaId: $id }) { chapters { id } } }",
-    "Pages": "mutation Pages($id: Int!) { fetchChapterPages(input: { chapterId: $id }) { pages } }",
-    "SourceManga": """mutation SourceManga($source: LongString!, $type: FetchSourceMangaType!, $page: Int!, $query: String) {
-  fetchSourceManga(input: { source: $source, type: $type, page: $page, query: $query }) {
-    hasNextPage
-    mangas { id title thumbnailUrl inLibrary }
-  }
-}""",
-}
-FULL_ONLY = {  # the owner's devices: reading progress, the library, extensions
-    "SetRead": """mutation SetRead($ids: [Int!]!, $read: Boolean!) {
-  updateChapters(input: { ids: $ids, patch: { isRead: $read } }) { chapters { id } }
-}""",
-    "SetUnread": """mutation SetUnread($ids: [Int!]!) {
-  updateChapters(input: { ids: $ids, patch: { isRead: false, lastPageRead: 0 } }) { chapters { id } }
-}""",
-    "SetProgress": """mutation SetProgress($id: Int!, $page: Int!) {
-  updateChapter(input: { id: $id, patch: { lastPageRead: $page } }) { chapter { id } }
-}""",
-    "SetInLibrary": """mutation SetInLibrary($id: Int!, $value: Boolean!) {
-  updateManga(input: { id: $id, patch: { inLibrary: $value } }) { manga { id } }
-}""",
-    "FetchExtensions": "mutation FetchExtensions { fetchExtensions(input: {}) { extensions { pkgName } } }",
-    "ChangeExtension": """mutation ChangeExtension($id: String!) {
-  updateExtension(input: { id: $id, patch: { install: true } }) { extension { pkgName isInstalled } }
-}""",
-    "SetRepositories": """mutation SetRepositories($repos: [String!]!) {
-  setSettings(input: { settings: { extensionRepos: $repos } }) { settings { extensionRepos } }
-}""",
-}
+from app_queries import APP_QUERIES, FULL_ONLY, GUEST_OK  # noqa: E402
 
 for name, doc in {**APP_QUERIES, **GUEST_OK}.items():
     check(f"app: {name} (guest)", send("guest", doc, {"id": 1}) == (True, ""), send("guest", doc))

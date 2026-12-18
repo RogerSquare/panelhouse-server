@@ -31,7 +31,12 @@ python tests/test_rules.py
 python tests/test_setup_sh.py
 ```
 
-They need nothing installed: they run the real hub, console, setup and feed port against a pretend Suwayomi on
+`tests/test_live.py` runs against a real Suwayomi instead: every query the app sends must still fit it, and the
+hub's rules must hold with it behind. GitHub runs it on every push against the version `compose.yaml` pins, so
+moving a pin on checks the app's queries first. To run it yourself, start a new, empty Suwayomi with `basic_auth`
+(it refuses one with a library) and set `SUWAYOMI_URL`, `AUTH_USERNAME` and `AUTH_PASSWORD`.
+
+The others need nothing installed: they run the real hub, console, setup and feed port against a pretend Suwayomi on
 local ports, upgrade databases in the layouts of earlier releases, and run `setup.sh` (installs and updates)
 with a fake `docker` and a local stand-in for GitHub (this one needs `sh`).
 GitHub runs them on every push and pull request.
@@ -41,8 +46,9 @@ GitHub runs them on every push and pull request.
 Push a tag `vX.Y.Z` on main. The Image workflow runs the tests, builds the images (`X.Y.Z`, `X.Y`, `latest`) and
 makes a GitHub release holding `compose.yaml`, `env.example` and `setup.sh`, which installs and updates download.
 
-`compose.yaml` pins Suwayomi and FlareSolverr. To move them on, change the versions there and check a fresh install
-and the first-time setup against them before the release.
+`compose.yaml` pins Suwayomi and FlareSolverr. To move them on, change the versions there: the live test then runs
+the app's queries against the new Suwayomi. Also check a fresh install and the first-time setup before the release.
+When the app's queries change, update `tests/app_queries.py`.
 
 ## Changing hub.db
 
