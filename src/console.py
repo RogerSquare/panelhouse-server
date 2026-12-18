@@ -9,6 +9,7 @@ page without a session is sent here first.
   GET  /panelhouse/                                  overview: Suwayomi's state, shortcuts into it, people and devices
   GET  /panelhouse/connect                           a QR code that adds a device of yours (?guest=1: a guest)
   GET  /panelhouse/status?code=                      {"state": ...} for the QR page
+  GET  /panelhouse/duplicates                        the duplicate check's report (the same series from two sources)
   POST /panelhouse/action                            rename, revoke, remove, invite, add a device
   GET  /panelhouse/setup/<step>, POST                the first-time setup (walkthrough.py)
   GET  /panelhouse/ping                              {"panelhouse": id}: the setup's check that an address is this server
@@ -257,7 +258,7 @@ def login_page(next_path, error=None, username=""):
     return shell(f"Sign In · {name}", body, style)
 
 
-def overview_page(state, people, csrf, now, addresses, saved=None):
+def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0):
     name = connect.settings.name
 
     def stat(label, icon, value, href, badge=None, badge_tip="", badge_class=""):
@@ -371,6 +372,7 @@ def overview_page(state, people, csrf, now, addresses, saved=None):
     <a class="pill primary" href="/" id="open-suwayomi" title="Open Suwayomi">{glyph("open")}{t("Open")}</a></div>
   <div class="grid">{stats}</div>
   <div class="grid tools">{tools}</div>
+  {duplicates_row(duplicates)}
 
   <div class="head"><h2>People <span class="count">{len(people):,}</span></h2>
     <div class="headacts">
@@ -460,6 +462,10 @@ def overview_page(state, people, csrf, now, addresses, saved=None):
   .tool { padding: 16px 8px 13px; display: flex; flex-direction: column; align-items: center; gap: 9px;
           font-size: 13px; color: var(--dim); }
   .tool .g { width: 28px; height: 28px; color: var(--text); }
+  .navrow { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 14px 0 16px; margin-top: 12px;
+            font-size: 17px; }
+  .navrow .n { margin-left: auto; color: var(--dim); }
+  .navrow .chev { width: 15px; height: 15px; color: var(--dim); stroke-width: 2.2; }
   .pill.small { height: 32px; font-size: 14px; padding: 0 12px 0 9px; }
   .pill.small .g { width: 16px; height: 16px; }
   .pill.danger { color: var(--red); }
@@ -670,6 +676,59 @@ def overview_page(state, people, csrf, now, addresses, saved=None):
     return shell(f"{name} · Panelhouse", body, style, script)
 
 
+def duplicates_row(count):
+    if not count:
+        return ""
+    return (f'<a class="card navrow" href="{CONSOLE}/duplicates" title="Duplicate series">{glyph("copy")}{t("Duplicates")}'
+            f'<span class="n">{t(f"{count:,}")}</span>{glyph("chevron", "chev")}</a>')
+
+
+def duplicates_page(history, checked, dry_run, now):
+    """The duplicate check's report, newest first: which copy was kept, which one goes (or would go)."""
+    def row(h):
+        kept, gone = h.get("kept") or {}, h.get("removed") or {}
+        verb, cls = ("Would remove", "would") if h.get("dryRun") else ("Removed", "gone")
+        return f"""<li class="drow"><div class="dtext"><span class="dtitle">{esc(str(h.get("title", "")))}</span>
+      <span class="dsub"><b class="keep">Kept</b> {esc(str(kept.get("source", "")))} · {int(kept.get("chapters") or 0):,} ch</span>
+      <span class="dsub"><b class="{cls}">{verb}</b> {esc(str(gone.get("source", "")))} · {int(gone.get("chapters") or 0):,} ch</span></div>
+      <span class="when">{esc(ago(h.get("at"), now, short=True))}</span></li>"""
+
+    rows = "".join(row(h) for h in history) or '<li class="empty">No duplicates found.</li>'
+    chip = '<span class="chip report">Report Only</span>' if dry_run else '<span class="chip">Automatic</span>'
+    foot = ('<p class="foot">Nothing is removed while <code>DEDUPE_DRY_RUN</code> is on. Set it to <code>false</code> in '
+            '<code>.env</code> to keep the best copy and remove the others.</p>') if dry_run else ""
+    body = f"""<main id="main" class="dups">
+  <a class="back" href="{CONSOLE}/">{glyph("back")}{t(connect.settings.name)}</a>
+  <div class="dhead"><h1>Duplicates</h1>{chip}</div>
+  <p class="status">{"Checked " + esc(ago(checked, now)) if checked else "Not checked yet"}</p>
+  <ul class="card list">{rows}</ul>
+  {foot}
+</main>"""
+    style = """
+  .back { display: inline-flex; align-items: center; gap: 2px; color: var(--blue); font-size: 17px; margin: 0 0 14px -6px; }
+  .back .g { width: 24px; height: 24px; }
+  .dhead { display: flex; align-items: center; gap: 10px; }
+  .dhead h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+  .chip { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; color: var(--green);
+          background: rgba(52,199,89,.16); }
+  .chip.report { color: var(--orange); background: rgba(255,149,0,.16); }
+  .status { margin: 4px 0 18px; color: var(--dim); font-size: 14px; }
+  .list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+  .drow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; }
+  .drow + .drow { border-top: .5px solid var(--line); }
+  .dtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .dtitle { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+  .dsub { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+  .dsub b { font-weight: 600; }
+  .keep { color: var(--green); } .would { color: var(--orange); } .gone { color: var(--red); }
+  .when { color: var(--dim); font-size: 14px; flex: none; }
+  .empty { padding: 18px 16px; color: var(--dim); text-align: center; }
+  .foot { color: var(--dim); font-size: 13px; margin: 10px 16px 0; line-height: 1.45; }
+  .foot code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+"""
+    return shell(f"Duplicates · {connect.settings.name}", body, style)
+
+
 def qr_page(link, code, heading, minutes, role=None, renewable=False):
     """A QR code that adds the server to the app."""
     # omitsize: a viewBox instead of a fixed size, so the code scales to its box without being cropped
@@ -731,8 +790,10 @@ def qr_page(link, code, heading, minutes, role=None, renewable=False):
 class Console:
     """Pages under CONSOLE on the hub's port. `handle` gets the HubProxy request and its (already read) body."""
 
-    def __init__(self, hub, clock=time.time, state=suwayomi_state):
+    def __init__(self, hub, clock=time.time, state=suwayomi_state, data_dir=None, dedupe_dry_run=True):
         self.hub = hub
+        self.data_dir = data_dir  # the feed's folder, holding the dedupe's duplicates.json
+        self.dedupe_dry_run = dedupe_dry_run
         self.clock = clock
         self.state = state
         self.failures = {}  # address -> [t, ...]
@@ -757,6 +818,18 @@ class Console:
             threading.Thread(target=count, daemon=True).start()
         return value
 
+    def duplicates(self):
+        """(the duplicate check's history, newest first; when it last ran) from duplicates.json."""
+        if not self.data_dir:
+            return [], None
+        path = os.path.join(self.data_dir, "duplicates.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                history = json.load(f)
+            return [h for h in reversed(history) if isinstance(h, dict)], os.path.getmtime(path)
+        except (OSError, ValueError, TypeError):
+            return [], None
+
     # -- requests
 
     def handle(self, h, body):
@@ -774,7 +847,7 @@ class Console:
             return h.respond(200, "application/json", json.dumps({"panelhouse": self.hub.setting("instance")}).encode())
         role, _, _ = signed_in(self.hub, h.headers)
         if role != "admin":
-            if h.command in ("GET", "HEAD") and (sub in ("/", "/connect") or sub.startswith("/setup")):
+            if h.command in ("GET", "HEAD") and (sub in ("/", "/connect", "/duplicates") or sub.startswith("/setup")):
                 return h.redirect(f"{CONSOLE}/login?next=" + urllib.parse.quote(h.path, safe=""))
             return h.respond(401, "application/json", b'{"error": "Sign in."}')
         if sub == "/setup" or sub.startswith("/setup/"):
@@ -786,7 +859,12 @@ class Console:
                 return h.redirect(CONSOLE + "/setup")
             server, feed = connect.addresses_here(h.headers)
             page = overview_page(self.state(self.hub), self.hub.people(), self.hub.csrf(), self.clock(),
-                                 (server, feed, connect.settings.away_server, connect.settings.away_feed), self.saved_chapters())
+                                 (server, feed, connect.settings.away_server, connect.settings.away_feed), self.saved_chapters(),
+                                 len(self.duplicates()[0]))
+            return h.respond(200, "text/html; charset=utf-8", page.encode())
+        if sub == "/duplicates" and h.command in ("GET", "HEAD"):
+            history, checked = self.duplicates()
+            page = duplicates_page(history, checked, self.dedupe_dry_run, self.clock())
             return h.respond(200, "text/html; charset=utf-8", page.encode())
         if sub == "/connect" and h.command in ("GET", "HEAD"):
             if params.get("guest") == "1":  # a guest is always someone with a name: the Invite sheet

@@ -25,7 +25,7 @@ services:
       PUBLIC_SERVER_PORT: ${SERVER_PORT:-4567}
       PUBLIC_FEED_PORT: ${FEED_PORT:-4580}
       TZ: ${TZ:-UTC}
-      # Duplicates (the same series from two sources) are only reported, at :4580/duplicates.html.
+      # Duplicates (the same series from two sources) are only reported, on the console's Duplicates page.
       # "false" keeps the best copy and removes the others, with their downloads.
       DEDUPE_DRY_RUN: ${DEDUPE_DRY_RUN:-true}
     volumes:

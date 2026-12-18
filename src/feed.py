@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -49,7 +50,8 @@ SOURCE_LANGS = [lang.strip() for lang in os.environ.get("SOURCE_LANG", "en").spl
 # Back Room: curated rows must also carry one of these Weeb Central tags
 # (its "Adult Content" flag alone includes mature-but-not-explicit series)
 EXPLICIT_TAGS = [t.strip() for t in os.environ.get("EXPLICIT_TAGS", "").split(",") if t.strip()]
-# Back Room: drop anything already in Panelhouse's library (its feed publishes the titles)
+# A second server (Back Room): drop anything already in the first one's library. A path to the first server's
+# data/feed/library-titles.json, mounted read-only (or a URL that serves that list)
 EXCLUDE_TITLES_URL = os.environ.get("EXCLUDE_TITLES_URL", "")
 # Copycat sites, the empty local source, and sources the user rejected (Mangago) never feed rows
 SKIP_SOURCES = [s.strip() for s in os.environ.get("SKIP_SOURCES", "Local source,Bbato,Mangago").split(",") if s.strip()]
@@ -128,7 +130,12 @@ def excluded_titles():
     if not EXCLUDE_TITLES_URL:
         return set()
     try:
-        return {title_key(t) for t in http_json(EXCLUDE_TITLES_URL, timeout=20)}
+        if EXCLUDE_TITLES_URL.startswith(("http://", "https://")):
+            titles = http_json(EXCLUDE_TITLES_URL, timeout=20)
+        else:  # a path: the other server's library-titles.json, mounted read-only (the feed port doesn't serve it)
+            with open(EXCLUDE_TITLES_URL, encoding="utf-8") as f:
+                titles = json.load(f)
+        return {title_key(t) for t in titles}
     except Exception as e:
         # Never publish a Back Room feed that might show Panelhouse series
         raise RuntimeError(f"exclude list unavailable ({EXCLUDE_TITLES_URL}): {e}")
@@ -552,15 +559,32 @@ def builder_loop():
         time.sleep(delay)
 
 
+# The only files this port serves, without a login: Home's rows and their covers (the sources' popular lists, not
+# the library). Everything else in DATA_DIR stays private: the library's titles, the duplicates history, any
+# database kept there. No folder lists.
+PUBLIC_FILES = re.compile(r"/feed\.json|/img/c/\d+\.jpg")
+
+
+def is_public(path):
+    return bool(PUBLIC_FILES.fullmatch(urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])))
+
+
 class FeedHandler(ConnectRoutes, SimpleHTTPRequestHandler):
     pairing = None  # set at start: Pairing(Hub)
 
     def do_GET(self):
-        if self.path.split("?")[0].lower().endswith((".db", ".db-wal", ".db-shm")):
-            self.send_error(404)  # never the hub's database, wherever it's kept
+        if self.handle_connect_get():
             return
-        if not self.handle_connect_get():
-            super().do_GET()
+        if not is_public(self.path):
+            self.send_error(404)
+            return
+        super().do_GET()
+
+    def do_HEAD(self):
+        if not is_public(self.path):
+            self.send_error(404)
+            return
+        super().do_HEAD()
 
     def do_POST(self):
         if not self.handle_connect_post():
@@ -584,7 +608,7 @@ if __name__ == "__main__":
     accounts = hub.Hub(hub.HUB_DB, os.environ["AUTH_USERNAME"], os.environ["AUTH_PASSWORD"])
     FeedHandler.pairing = Pairing(accounts)
     connect.settings.hub = accounts
-    hub.serve(accounts, SERVER_NAME, Console(accounts))
+    hub.serve(accounts, SERVER_NAME, Console(accounts, data_dir=DATA_DIR, dedupe_dry_run=DEDUPE_DRY_RUN))
     log(f"hub on :{hub.HUB_PORT} in front of {hub.HUB_UPSTREAM}; people in {hub.HUB_DB}; console at {hub.CONSOLE}/")
     threading.Thread(target=builder_loop, daemon=True).start()
     threading.Thread(target=dedupe_loop, daemon=True).start()

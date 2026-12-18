@@ -36,7 +36,14 @@ threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", UP), Upstream).serve_f
 H = hub.Hub(os.environ["HUB_DB"], "tester", "s3cret")
 connect.settings.hub = H
 H.set_setting("setup_done", "1")  # these checks are about a server that's set up
-hub.serve(H, "Test Shelf", console.Console(H))
+# the duplicate check's history, as dedupe.py leaves it (oldest first)
+DATA = tempfile.mkdtemp()
+with open(os.path.join(DATA, "duplicates.json"), "w", encoding="utf-8") as f:
+    json.dump([{"at": 1, "dryRun": True, "title": "Older <b>Series</b>", "kept": {"id": 1, "source": "Weeb Central", "chapters": 120},
+                "removed": {"id": 2, "title": "Older", "source": "MangaDex", "chapters": 3}},
+               {"at": 2, "dryRun": False, "title": "Newer Series", "kept": {"id": 3, "source": "MangaFire", "chapters": 1200},
+                "removed": {"id": 4, "title": "Newer", "source": "MangaPill", "chapters": 40}}], f)
+hub.serve(H, "Test Shelf", console.Console(H, data_dir=DATA))
 class F(connect.ConnectRoutes, BaseHTTPRequestHandler):
     pairing = connect.Pairing(H)
     def do_GET(self):
@@ -101,6 +108,19 @@ import time as _t; _t.sleep(0.5)
 s, h, b = call(HUBP, "GET", "/panelhouse/", headers={**BROWSER, **SESSION})
 check("overview: saved chapters, counted in the background", '<span class="t">4,567</span>' in b, "no count")
 check("overview: Open Suwayomi and shortcuts", 'href="/"' in b and "/browse?tab=extensions" in b and "/settings/backup" in b)
+check("overview: a Duplicates row with the count", 'href="/panelhouse/duplicates"' in b and '<span class="n"><span><span class="t">2</span>' in b,
+      "no row")
+check("no Duplicates row when nothing was found", console.duplicates_row(0) == "")
+s, h, b = call(HUBP, "GET", "/panelhouse/duplicates", headers=BROWSER)
+check("duplicates: signed out goes to sign-in", s == 303 and "login" in h["location"], (s, h.get("location")))
+s, h, b = call(HUBP, "GET", "/panelhouse/duplicates", headers={**BROWSER, **SESSION})
+check("duplicates: the report, newest first", s == 200 and b.index("Newer Series") < b.index("Older") and "Would remove" in b
+      and "Removed" in b and "1,200 ch" in b and "Report Only" in b and "DEDUPE_DRY_RUN" in b, (s, b[:200]))
+check("duplicates: titles stay text", "<b>Series</b>" not in b and "Older &lt;b&gt;Series&lt;/b&gt;" in b)
+check("duplicates: never cached", h.get("cache-control") == "no-store", h.get("cache-control"))
+check("duplicates: automatic mode has no dry-run note", "DEDUPE_DRY_RUN" not in console.duplicates_page([], None, False, 0)
+      and "No duplicates found" in console.duplicates_page([], None, False, 0))
+s, h, b = call(HUBP, "GET", "/panelhouse/", headers={**BROWSER, **SESSION})  # the overview again, for the checks below
 check("overview: people", 'data-person="1"' in b and f'href="/panelhouse/connect"' in b and 'data-open="invite"' in b)
 check("overview: addresses", f"http://127.0.0.1:{HUBP}" in b and f"http://127.0.0.1:{FEEDP}" in b, "addresses")
 check("overview never cached", h.get("cache-control") == "no-store", h.get("cache-control"))

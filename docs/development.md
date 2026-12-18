@@ -25,9 +25,11 @@ The code is plain Python 3.12 with two packages in the image (Pillow, segno). No
 ```sh
 python tests/test_console.py
 python tests/test_setup.py
+python tests/test_feed.py
 ```
 
-They need nothing installed: they run the real hub, console and setup against a pretend Suwayomi on local ports.
+They need nothing installed: they run the real hub, console, setup and feed port against a pretend Suwayomi on
+local ports.
 GitHub runs them on every push and pull request.
 
 ## The demo console

@@ -10,9 +10,8 @@ the best copy's chapters (MANGA Plus often has just the first and latest
 chapters); then SOURCE_PRIORITY; then more chapters; then the earlier add.
 Losers hand their read progress to the winner, lose their queued and
 downloaded chapters, and leave the library. With DEDUPE_DRY_RUN on, nothing
-changes; the report shows what would happen.
+changes; the console's Duplicates page (from duplicates.json) shows what would happen.
 """
-import html
 import json
 import os
 import re
@@ -71,7 +70,7 @@ class Deduper:
     def __init__(self, gql, anilist_ids, data_dir, log, dry_run):
         self.gql, self.anilist_ids, self.log, self.dry_run = gql, anilist_ids, log, dry_run
         self.history_path = os.path.join(data_dir, "duplicates.json")
-        self.page_path = os.path.join(data_dir, "duplicates.html")
+        self.old_page = os.path.join(data_dir, "duplicates.html")  # the report before the console had it
         self.cache_path = os.path.join(data_dir, "anilist_ids.json")
 
     def _load(self, path, default):
@@ -151,7 +150,7 @@ class Deduper:
     def run(self):
         history = self._load(self.history_path, [])
         library = self.library()
-        # Published for Back Room's feed, which hides anything already here
+        # For a second server's feed (EXCLUDE_TITLES_URL), which hides anything already here. Not served.
         self._save(os.path.join(os.path.dirname(self.history_path), "library-titles.json"),
                    sorted({m["title"] for m in library}))
         found = self.groups(library)
@@ -172,26 +171,5 @@ class Deduper:
                          f"[{entry['kept']['source']}, {winner['chapterCount']} ch], remove [{entry['removed']['source']}, "
                          f"{loser['chapterCount']} ch]")
         self._save(self.history_path, history[-500:])
-        self.render(history[-500:], len(found))
-
-    def render(self, history, open_groups):
-        rows = "".join(
-            f"<tr><td>{time.strftime('%Y-%m-%d %H:%M', time.localtime(h['at']))}</td>"
-            f"<td>{html.escape(h['title'])}</td>"
-            f"<td>{html.escape(h['kept']['source'])} <span>({h['kept']['chapters']} ch)</span></td>"
-            f"<td>{html.escape(h['removed']['source'])} <span>({h['removed']['chapters']} ch)</span></td>"
-            f"<td>{'would remove' if h['dryRun'] else 'removed'}</td></tr>"
-            for h in reversed(history))
-        mode = "DRY RUN: nothing is removed yet" if self.dry_run else "automatic"
-        page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Manga duplicates</title><style>
-:root{{color-scheme:dark}}body{{font:15px system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px}}
-h1{{font-size:20px;margin:0 0 4px}}p{{color:#aaa;margin:0 0 16px}}table{{border-collapse:collapse;width:100%}}
-td,th{{text-align:left;padding:8px;border-bottom:1px solid #333;vertical-align:top}}th{{color:#aaa;font-weight:500}}
-span{{color:#888}}</style></head><body><h1>Duplicate series</h1>
-<p>Mode: {mode} · {open_groups} duplicate group(s) in the library on the last check · updated {time.strftime('%Y-%m-%d %H:%M')}</p>
-<table><tr><th>When</th><th>Series</th><th>Kept</th><th>Removed</th><th></th></tr>{rows or '<tr><td colspan=5>No duplicates found.</td></tr>'}</table>
-</body></html>"""
-        with open(self.page_path + ".tmp", "w", encoding="utf-8") as f:
-            f.write(page)
-        os.replace(self.page_path + ".tmp", self.page_path)
+        if os.path.exists(self.old_page):
+            os.remove(self.old_page)

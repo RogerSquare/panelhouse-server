@@ -20,5 +20,7 @@ jobs:
         run: python tests/test_console.py
       - name: First-time setup
         run: python tests/test_setup.py
+      - name: Feed port
+        run: python tests/test_feed.py
       - name: setup.sh parses
         run: sh -n setup.sh

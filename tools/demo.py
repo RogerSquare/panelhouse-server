@@ -4,6 +4,7 @@ the console without a server. Nothing here talks to a real Suwayomi.
     pip install segno
     python tools/demo.py            # a server that's set up, with people
     python tools/demo.py --fresh    # a new server: the first-time setup opens after signing in
+    python tools/demo.py --duplicates  # the duplicate check has found some (made-up series)
 
 Then open http://localhost:4567/panelhouse/ and sign in as demo / demo-password. Ctrl+C stops it.
 """
@@ -23,6 +24,7 @@ parser.add_argument("--fresh", action="store_true", help="a new server, before i
 parser.add_argument("--server-port", type=int, default=4567)
 parser.add_argument("--feed-port", type=int, default=4580)
 parser.add_argument("--name", default="Panelhouse", help="the server's name")
+parser.add_argument("--duplicates", action="store_true", help="a duplicate check that found some series")
 args = parser.parse_args()
 
 os.environ.update(HUB_PORT=str(args.server_port), HUB_UPSTREAM=f"http://127.0.0.1:{UPSTREAM_PORT}",
@@ -109,6 +111,19 @@ def seed(h):
     h.set_setting("setup_done", "1")
 
 
+def seed_duplicates(folder):
+    """duplicates.json as the dedupe leaves it (oldest first): made-up series and sources, in report-only mode."""
+    found = [("Lanterns of the Low City", "Northwind", 212, "Paper Kite", 37),
+             ("Saltwater Hymn", "Northwind", 88, "Bluefin", 88),
+             ("The Ninth Orchard", "Paper Kite", 154, "Ashgrove", 12)]
+    history = [{"at": NOW - (i + 1) * 5 * HOUR, "dryRun": True, "title": title,
+                "kept": {"id": 100 + i, "source": kept, "chapters": kept_ch},
+                "removed": {"id": 200 + i, "title": title, "source": gone, "chapters": gone_ch}}
+               for i, (title, kept, kept_ch, gone, gone_ch) in enumerate(found)][::-1]
+    with open(os.path.join(folder, "duplicates.json"), "w", encoding="utf-8") as f:
+        json.dump(history, f)
+
+
 def main():
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", UPSTREAM_PORT), PretendSuwayomi).serve_forever,
                      daemon=True).start()
@@ -116,7 +131,10 @@ def main():
     connect.settings.hub = h
     if not args.fresh:
         seed(h)
-    hub.serve(h, args.name, console.Console(h))
+    data = tempfile.mkdtemp()
+    if args.duplicates:
+        seed_duplicates(data)
+    hub.serve(h, args.name, console.Console(h, data_dir=data))
 
     class Feed(connect.ConnectRoutes, BaseHTTPRequestHandler):
         pairing = connect.Pairing(h)
