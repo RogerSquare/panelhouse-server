@@ -2,7 +2,7 @@
 
 How to update: [Updating](docs/updating.md) (`sh setup.sh update`).
 
-## Unreleased
+## 0.2.0 (2026-12-18)
 
 **Security: update soon if anyone has guest access to your server.**
 
