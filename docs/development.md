@@ -43,8 +43,12 @@ GitHub runs them on every push and pull request.
 
 ## Releasing
 
-Push a tag `vX.Y.Z` on main. The Image workflow runs the tests, builds the images (`X.Y.Z`, `X.Y`, `latest`) and
-makes a GitHub release holding `compose.yaml`, `env.example` and `setup.sh`, which installs and updates download.
+1. In `CHANGELOG.md`, rename **Unreleased** to the version and date (`## X.Y.Z (YYYY-MM-DD)`) and commit.
+2. Push a tag `vX.Y.Z` on main. The Image workflow runs the tests, builds the images (`X.Y.Z`, `X.Y`, `latest`,
+   each knowing its version for the console) and makes a GitHub release with that section of the changelog as
+   its notes and `compose.yaml`, `env.example` and `setup.sh` attached, which installs and updates download.
+
+Consoles on earlier releases show an Update button within a day.
 
 `compose.yaml` pins Suwayomi and FlareSolverr. To move them on, change the versions there: the live test then runs
 the app's queries against the new Suwayomi. Also check a fresh install and the first-time setup before the release.

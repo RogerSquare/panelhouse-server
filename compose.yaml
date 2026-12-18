@@ -30,6 +30,7 @@ services:
       # "false" keeps the best copy and removes the others, with their downloads.
       DEDUPE_DRY_RUN: ${DEDUPE_DRY_RUN:-true}
       BACKUP_DAYS: ${BACKUP_DAYS:-7}
+      UPDATE_CHECK: ${UPDATE_CHECK:-true}
     volumes:
       - ./data/feed:/data
       - ./data/hub:/hub # people, devices and the console's settings (a copy a day in data/hub/backups)

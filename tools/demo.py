@@ -5,6 +5,7 @@ the console without a server. Nothing here talks to a real Suwayomi.
     python tools/demo.py            # a server that's set up, with people
     python tools/demo.py --fresh    # a new server: the first-time setup opens after signing in
     python tools/demo.py --duplicates  # the duplicate check has found some (made-up series)
+    python tools/demo.py --update   # a release with a newer one out: the Update button
 
 Then open http://localhost:4567/panelhouse/ and sign in as demo / demo-password. Ctrl+C stops it.
 """
@@ -25,6 +26,7 @@ parser.add_argument("--server-port", type=int, default=4567)
 parser.add_argument("--feed-port", type=int, default=4580)
 parser.add_argument("--name", default="Panelhouse", help="the server's name")
 parser.add_argument("--duplicates", action="store_true", help="a duplicate check that found some series")
+parser.add_argument("--update", action="store_true", help="release 0.2.0 with 0.3.0 out (the Update button)")
 args = parser.parse_args()
 
 os.environ.update(HUB_PORT=str(args.server_port), HUB_UPSTREAM=f"http://127.0.0.1:{UPSTREAM_PORT}",
@@ -134,7 +136,8 @@ def main():
     data = tempfile.mkdtemp()
     if args.duplicates:
         seed_duplicates(data)
-    hub.serve(h, args.name, console.Console(h, data_dir=data))
+    release = dict(release="0.2.0", latest=lambda: "v0.3.0") if args.update else {}
+    hub.serve(h, args.name, console.Console(h, data_dir=data, **release))
 
     class Feed(connect.ConnectRoutes, BaseHTTPRequestHandler):
         pairing = connect.Pairing(h)

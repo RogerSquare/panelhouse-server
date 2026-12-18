@@ -62,6 +62,7 @@ On a NAS, or without `curl`: see [Install](docs/install.md).
 | [People and devices](docs/people.md) | Invites, guests, removing someone, large groups |
 | [Away from home](docs/away-from-home.md) | Tailscale, Cloudflare Tunnel, or your own address |
 | [Updating and backups](docs/updating.md) | Updates, backups, moving, uninstalling |
+| [Changes](CHANGELOG.md) | What each release changed |
 | [Troubleshooting](docs/troubleshooting.md) | When something doesn't work, and a forgotten password |
 | [Development](docs/development.md) | The code, tests, the demo console and screenshots |
 

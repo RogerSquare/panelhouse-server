@@ -19,6 +19,10 @@ When `compose.yaml` changes, the old one is kept as `compose.yaml.bak`. Put chan
 - **Installed with git:** `git pull`, then `docker compose pull` and `docker compose up -d`.
 - **Portainer:** paste the newest release's `compose.yaml` into the stack, then update it with **Re-pull image**.
 
+The console shows which release it is at the bottom of its page, and an Update button (with a red dot) when a newer
+one is out. For that it asks GitHub once a day, sending nothing about your server; `UPDATE_CHECK=false` in `.env`
+turns it off. What changed in each release: [CHANGELOG](../CHANGELOG.md).
+
 To stay on one Panelhouse release, set `PANELHOUSE_VERSION` in `.env` (for example `0.1.0`);
 `SUWAYOMI_VERSION` and `FLARESOLVERR_VERSION` do the same for those two. Releases are listed on the
 [releases page](https://github.com/RogerSquare/panelhouse-server/releases).

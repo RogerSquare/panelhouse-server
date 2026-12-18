@@ -120,6 +120,26 @@ check("duplicates: titles stay text", "<b>Series</b>" not in b and "Older &lt;b&
 check("duplicates: never cached", h.get("cache-control") == "no-store", h.get("cache-control"))
 check("duplicates: automatic mode has no dry-run note", "DEDUPE_DRY_RUN" not in console.duplicates_page([], None, False, 0)
       and "No duplicates found" in console.duplicates_page([], None, False, 0))
+# the release this is, and an Update button once GitHub has a newer one
+s, h, b = call(HUBP, "GET", "/panelhouse/", headers={**BROWSER, **SESSION})
+check("version: a dev build says so, and asks no one", 'class="t">Panelhouse dev<' in b and "iconbtn update" not in b, "version line")
+page = lambda current, newest: console.overview_page(None, H.people(), "x", 0, ("", "", "", ""), None, 0, (current, newest))
+check("version: a release links its notes", "/releases/tag/v0.2.0" in page("0.2.0", None))
+check("version: a newer release shows Update", 'class="iconbtn update"' in page("0.2.0", "v0.10.0")
+      and "Panelhouse 0.10.0 is out" in page("0.2.0", "v0.10.0"))
+check("version: not for the same or an older one", "iconbtn update" not in page("0.2.0", "v0.2.0")
+      and "iconbtn update" not in page("0.2.0", "v0.1.9") and "iconbtn update" not in page("dev", "v9.9.9"))
+asked = []
+C = console.Console(H, release="0.2.0", latest=lambda: asked.append(1) or "v0.3.0")
+first = C.newest_release()
+import time as _t; _t.sleep(0.3)
+check("version: asked in the background, once", first is None and C.newest_release() == "v0.3.0" and len(asked) == 1, asked)
+console.UPDATE_CHECK = False
+check("version: UPDATE_CHECK=false never asks", console.Console(H, release="0.2.0", latest=lambda: asked.append(1)).newest_release() is None
+      and len(asked) == 1)
+console.UPDATE_CHECK = True
+check("version: a dev build never asks", console.Console(H, release="dev", latest=lambda: asked.append(1)).newest_release() is None
+      and len(asked) == 1)
 s, h, b = call(HUBP, "GET", "/panelhouse/", headers={**BROWSER, **SESSION})  # the overview again, for the checks below
 check("overview: people", 'data-person="1"' in b and f'href="/panelhouse/connect"' in b and 'data-open="invite"' in b)
 check("overview: addresses", f"http://127.0.0.1:{HUBP}" in b and f"http://127.0.0.1:{FEEDP}" in b, "addresses")

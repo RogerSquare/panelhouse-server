@@ -46,6 +46,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -61,7 +62,16 @@ jobs:
       - name: Release with the install files
         env:
           GH_TOKEN: ${{ github.token }}
+        # The notes: this version's section of CHANGELOG.md ("## 1.2.3 (date)"), else GitHub's list of changes.
         # A release's files can't start with a dot: .env.example goes up as env.example (setup.sh knows)
         run: |
           cp .env.example env.example
-          gh release create "$GITHUB_REF_NAME" compose.yaml env.example setup.sh --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > section.md
+          if [ -s section.md ]; then
+            { cat section.md; printf '\nTo update: `sh setup.sh update` in the server folder ([Updating](https://github.com/%s/blob/%s/docs/updating.md)).\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"; } > notes.md
+            notes="--notes-file notes.md"
+          else
+            notes="--generate-notes"
+          fi
+          gh release create "$GITHUB_REF_NAME" compose.yaml env.example setup.sh --title "$GITHUB_REF_NAME" $notes --verify-tag

@@ -45,6 +45,35 @@ STATE_QUERY = """{
   downloadStatus { state queue { state } }
   lastUpdateTimestamp { timestamp }
 }"""
+# This build's release ("0.2.0"; "dev" or a branch name for builds that aren't releases), set by the image
+RELEASE = os.environ.get("PANELHOUSE_RELEASE", "dev")
+# Once a day the console asks GitHub for the newest release, to show an Update button. "false" turns that off.
+UPDATE_CHECK = os.environ.get("UPDATE_CHECK", "true").lower() != "false"
+RELEASES = "https://github.com/RogerSquare/panelhouse-server/releases"
+LATEST_API = "https://api.github.com/repos/RogerSquare/panelhouse-server/releases/latest"
+
+
+def version_tuple(text):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", (text or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def latest_release(timeout=10):
+    """The newest release's tag on GitHub, or None when it can't be told. Sends nothing about this server."""
+    request = urllib.request.Request(LATEST_API, headers={"Accept": "application/vnd.github+json",
+                                                          "User-Agent": f"panelhouse-server/{RELEASE}"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            return json.load(r).get("tag_name")
+    except (OSError, ValueError):
+        return None
+
+
+def update_available(current, newest):
+    have, latest = version_tuple(current), version_tuple(newest)
+    return bool(have and latest and latest > have)
+
+
 # Seconds on a big library (10,000 chapters: ~9 s), so it's counted in the background and kept a while
 SAVED_QUERY = "{ downloaded: chapters(condition: {isDownloaded: true}) { totalCount } }"
 SAVED_MINUTES = 10
@@ -256,7 +285,7 @@ def login_page(next_path, error=None, username=""):
     return shell(f"Sign In · {name}", body, style)
 
 
-def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0):
+def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0, release=(RELEASE, None)):
     name = connect.settings.name
 
     def stat(label, icon, value, href, badge=None, badge_tip="", badge_class=""):
@@ -362,6 +391,7 @@ def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0)
   <header class="top">
     <span class="appicon">{glyph("server")}</span>
     <div class="id"><h1>{esc(name)}</h1><p class="status">{status}</p></div>
+    {update_button(*release)}
     <a class="iconbtn" href="{CONSOLE}/setup" title="Setup" aria-label="Setup">{glyph("sliders")}</a>
     <a class="iconbtn" href="{CONSOLE}/logout" title="Sign Out" aria-label="Sign Out">{glyph("signout")}</a>
   </header>
@@ -392,6 +422,7 @@ def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0)
   <div class="head"><h2>Addresses</h2>
     <a class="pill" href="{CONSOLE}/setup/away" title="Change how phones reach the server">{glyph("globe")}{t("Change")}</a></div>
   <div class="card addresses">{address_html}</div>
+  {version_line(release[0])}
 </main>
 
 <form id="act" method="post" action="{CONSOLE}/action"><input type="hidden" name="csrf" value="{csrf}"></form>
@@ -460,6 +491,11 @@ def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0)
   .tool { padding: 16px 8px 13px; display: flex; flex-direction: column; align-items: center; gap: 9px;
           font-size: 13px; color: var(--dim); }
   .tool .g { width: 28px; height: 28px; color: var(--text); }
+  .iconbtn.update { position: relative; }
+  .iconbtn.update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px;
+                           border-radius: 50%; background: var(--red); }
+  .version { text-align: center; color: var(--dim); font-size: 13px; margin: 28px 0 0; }
+  .version a { color: inherit; }
   .navrow { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 14px 0 16px; margin-top: 12px;
             font-size: 17px; }
   .navrow .n { margin-left: auto; color: var(--dim); }
@@ -674,6 +710,20 @@ def overview_page(state, people, csrf, now, addresses, saved=None, duplicates=0)
     return shell(f"{name} · Panelhouse", body, style, script)
 
 
+def update_button(current, newest):
+    if not update_available(current, newest):
+        return ""
+    name = newest.lstrip("v")
+    return (f'<a class="iconbtn update" href="{RELEASES}/latest" target="_blank" rel="noopener" '
+            f'title="Panelhouse {esc(name)} is out" aria-label="Update to Panelhouse {esc(name)}">{glyph("download")}</a>')
+
+
+def version_line(current):
+    if version_tuple(current):
+        return f'<p class="version"><a href="{RELEASES}/tag/v{esc(current)}">{t("Panelhouse " + current)}</a></p>'
+    return f'<p class="version">{t("Panelhouse " + current)}</p>'
+
+
 def duplicates_row(count):
     if not count:
         return ""
@@ -788,8 +838,13 @@ def qr_page(link, code, heading, minutes, role=None, renewable=False):
 class Console:
     """Pages under CONSOLE on the hub's port. `handle` gets the HubProxy request and its (already read) body."""
 
-    def __init__(self, hub, clock=time.time, state=suwayomi_state, data_dir=None, dedupe_dry_run=True):
+    def __init__(self, hub, clock=time.time, state=suwayomi_state, data_dir=None, dedupe_dry_run=True,
+                 release=None, latest=latest_release):
         self.hub = hub
+        self.release = release or RELEASE
+        self.latest = latest  # asks for the newest release's tag
+        self.newest = (0, None)  # (when asked, tag)
+        self.asking = False
         self.data_dir = data_dir  # the feed's folder, holding the dedupe's duplicates.json
         self.dedupe_dry_run = dedupe_dry_run
         self.clock = clock
@@ -814,6 +869,25 @@ class Console:
                     self.counting = False
             threading.Thread(target=count, daemon=True).start()
         return value
+
+    def newest_release(self):
+        """The newest release's tag: asked in the background once a day. None until then, on builds that aren't
+        releases (dev, branches), or with UPDATE_CHECK off."""
+        if not UPDATE_CHECK or not version_tuple(self.release):
+            return None
+        with self.lock:
+            asked, tag = self.newest
+            due = self.clock() - asked > 86400 and not self.asking
+            if due:
+                self.asking = True
+        if due:
+            def ask():
+                found = self.latest()
+                with self.lock:
+                    self.newest = (self.clock(), found or self.newest[1])
+                    self.asking = False
+            threading.Thread(target=ask, daemon=True).start()
+        return tag
 
     def duplicates(self):
         """(the duplicate check's history, newest first; when it last ran) from duplicates.json."""
@@ -860,7 +934,7 @@ class Console:
             server, feed = connect.addresses_here(h.headers)
             page = overview_page(self.state(self.hub), self.hub.people(), self.hub.csrf(), self.clock(),
                                  (server, feed, connect.settings.away_server, connect.settings.away_feed), self.saved_chapters(),
-                                 len(self.duplicates()[0]))
+                                 len(self.duplicates()[0]), (self.release, self.newest_release()))
             return h.respond(200, "text/html; charset=utf-8", page.encode())
         if sub == "/duplicates" and h.command in ("GET", "HEAD"):
             history, checked = self.duplicates()
