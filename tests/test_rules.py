@@ -130,7 +130,7 @@ SNEAKY = {
     "inline fragment": f"mutation {{ ... on Mutation {{ {DELETE} }} }}",
     "directives and defaults": f'mutation M($a: Int = 1, $o: In = {{ x: "}}" }}) @d(a: {{ b: "}}" }}) {{ {DELETE} }}',
     "subscription": "subscription { downloadChanged { state } }",
-    "after a byte order mark": f"﻿mutation {{ {DELETE} }}",
+    "after a byte order mark": f"\ufeffmutation {{ {DELETE} }}",
     "no spaces": "mutation{deleteDownloadedChapters(input:{ids:[1]}){clientMutationId}}",
     "unreadable (unterminated string)": f'mutation {{ {DELETE} }} "',
     "unreadable (unbalanced)": f"mutation {{ {DELETE} ",

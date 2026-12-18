@@ -409,7 +409,7 @@ def graphql_tokens(document):
     s, i, n, out = document, 0, len(document), []
     while i < n:
         c = s[i]
-        if c in " \t\n\r,﻿":
+        if c in " \t\n\r,\ufeff":
             i += 1
         elif c == "#":  # to the end of the line (\n, \r or both)
             while i < n and s[i] not in "\n\r":
